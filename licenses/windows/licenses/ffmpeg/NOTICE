@@ -1,5 +1,5 @@
 This app uses FFmpeg 8.1.2 (https://ffmpeg.org), under the GNU Lesser General Public License,
-version 3 or later: https://www.gnu.org/licenses/lgpl-3.0.html
+version 3 or later. It is in LGPL-3.0.txt, and the GPL that it builds on is in GPL-3.0.txt.
 
 The FFmpeg libraries are separate, unchanged files, as built by JavaCPP Presets 1.5.14
 (https://github.com/bytedeco/javacpp-presets), which also has the build's source and settings.

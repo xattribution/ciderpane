@@ -8,6 +8,13 @@ See and use a Mac from Windows or Android, through the Screen Sharing that macOS
 
 **Reaching it** works on the same network, or from anywhere over Tailscale. Don't open the ports (TCP 5900, UDP 5900 to 5902) to the internet.
 
+## Download
+
+- [Windows installer](https://github.com/xattribution/ciderpane/releases/latest/download/Ciderpane-Setup.exe): Windows 10 or 11, 64-bit. It installs for you alone and needs no administrator.
+- [Android app](https://github.com/xattribution/ciderpane/releases/latest/download/Ciderpane.apk): Android 12 or later. Android asks you to allow installs from your browser the first time.
+
+Every version is under [Releases](https://github.com/xattribution/ciderpane/releases). To update, install the new version over the old one: your saved Macs stay.
+
 ## Build
 
 Needs Windows, JDK 21, and the Android SDK (set `sdk.dir` in `local.properties`).
