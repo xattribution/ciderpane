@@ -1,0 +1,236 @@
+package app.ciderpane.desktop.ui
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import app.ciderpane.core.Mac
+import app.ciderpane.core.Icon
+import app.ciderpane.desktop.AppModel
+import app.ciderpane.desktop.windows.FoundMac
+import app.ciderpane.desktop.windows.MacFinder
+
+private sealed interface Form {
+    data object Add : Form
+
+    data class Edit(val mac: Mac) : Form
+
+    data class Password(val mac: Mac) : Form
+}
+
+/** Every saved Mac as the screen it last showed. With none saved, the form to add one. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MacsScreen(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find, onConnect: (Mac, String) -> Unit) {
+    val colors = LocalColors.current
+    val macs by model.book.macs.collectAsState()
+    var form by remember { mutableStateOf<Form?>(null) }
+
+    Box(Modifier.fillMaxSize().background(colors.page).onPreviewKeyEvent { event ->
+        (event.key == Key.Escape && event.type == KeyEventType.KeyDown && form != null).also { if (it) form = null }
+    }) {
+        val shown = form ?: if (macs.isEmpty()) Form.Add else null
+        if (shown == null) {
+            // Centered while there is room, and scrolled when there isn't.
+            BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                val width = if (macs.size == 1) minOf(maxWidth - 64.dp, (maxHeight - 140.dp) * 1.6f, 960.dp).coerceAtLeast(280.dp) else 380.dp
+                FlowRow(
+                    Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 48.dp),
+                    horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(28.dp),
+                ) {
+                    macs.forEach { mac ->
+                        MacTile(
+                            mac, model, Modifier.width(width),
+                            onOpen = { model.book.password(mac)?.let { onConnect(mac, it) } ?: run { form = Form.Password(mac) } },
+                            onEdit = { form = Form.Edit(mac) },
+                            onRemove = {
+                                model.book.remove(mac.id)
+                                model.pictures.remove(mac.id)
+                            },
+                        )
+                    }
+                }
+            }
+            IconButton(Icon.Plus, "Add a Mac", { form = Form.Add }, Modifier.align(Alignment.TopEnd).padding(8.dp))
+        } else {
+            MacForm(shown, model, find, canCancel = macs.isNotEmpty(), onCancel = { form = null }, onConnect)
+        }
+    }
+}
+
+@Composable
+private fun MacTile(mac: Mac, model: AppModel, modifier: Modifier, onOpen: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit) {
+    val colors = LocalColors.current
+    val source = remember { MutableInteractionSource() }
+    val isHovered by source.collectIsHoveredAsState()
+    val picture = remember(mac.id) { model.pictures.load(mac.id) }
+    var isMenuOpen by remember { mutableStateOf(false) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 10).clip(RoundedCornerShape(Radius.region)).background(if (isHovered) colors.fillPressed else colors.surface)
+                .focusRing(source, RoundedCornerShape(Radius.region))
+                .clickable(source, null, role = Role.Button, onClick = onOpen)
+                .semantics { contentDescription = "Connect to ${mac.name}" },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (picture != null) {
+                Image(picture, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
+            } else {
+                IconImage(Icon.Screen, colors.ink2, Modifier.size(56.dp))
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(mac.name, Type.strong, maxLines = 1, modifier = Modifier.weight(1f))
+            Box {
+                IconButton(Icon.More, "Options for ${mac.name}", { isMenuOpen = true })
+                if (isMenuOpen) Popup(Alignment.TopEnd, onDismissRequest = { isMenuOpen = false }, properties = PopupProperties(focusable = true)) {
+                    Column(Modifier.width(180.dp).clip(RoundedCornerShape(Radius.region)).background(colors.surface).padding(6.dp)) {
+                        MenuItem("Edit") { isMenuOpen = false; onEdit() }
+                        MenuItem("Remove", colors.bad) { isMenuOpen = false; onRemove() }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(label: String, color: androidx.compose.ui.graphics.Color = LocalColors.current.ink, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val isHovered by source.collectIsHoveredAsState()
+    Box(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(if (isHovered) LocalColors.current.fillPressed else LocalColors.current.surface)
+            .clickable(source, null, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+    ) { Text(label, color = color) }
+}
+
+@Composable
+private fun MacForm(
+    form: Form,
+    model: AppModel,
+    find: suspend () -> List<FoundMac>,
+    canCancel: Boolean,
+    onCancel: () -> Unit,
+    onConnect: (Mac, String) -> Unit,
+) {
+    val colors = LocalColors.current
+    val editing = (form as? Form.Edit)?.mac ?: (form as? Form.Password)?.mac
+    val savedPassword = remember(editing) { editing?.let(model.book::password) }
+    val onlyPassword = form is Form.Password
+    var name by remember { mutableStateOf(editing?.name.orEmpty()) }
+    var host by remember { mutableStateOf(editing?.address.orEmpty()) }
+    var username by remember { mutableStateOf(editing?.username.orEmpty()) }
+    var password by remember { mutableStateOf(savedPassword.orEmpty()) }
+    var remembers by remember { mutableStateOf(editing == null || savedPassword != null) }
+    val found by produceState<List<FoundMac>?>(null, form) { value = if (form is Form.Add) find() else emptyList() }
+    val first = remember { FocusRequester() }
+    val isComplete = host.isNotBlank() && username.isNotBlank() && password.isNotEmpty()
+
+    fun connect() {
+        if (!isComplete) return
+        val mac = (editing ?: Mac(name = "", host = "", username = "")).filledIn(name, host, username)
+        model.book.save(mac, password.takeIf { remembers })
+        onConnect(mac, password)
+    }
+
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(32.dp), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(Radius.region)).background(colors.surface).padding(28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Text(if (editing != null) editing.name else "Add a Mac", Type.title)
+            if (form is Form.Add && !found.isNullOrEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    found!!.forEach { mac ->
+                        FoundRow(mac, isSelected = host == mac.host) {
+                            host = mac.host
+                            name = mac.name
+                        }
+                    }
+                }
+            }
+            if (!onlyPassword) {
+                Field("Address", host, { host = it; if (editing == null) name = "" }, hint = "Name or IP address", focus = first, onEnter = ::connect)
+                if (editing != null) Field("Name", name, { name = it }, onEnter = ::connect)
+                Field("User name on the Mac", username, { username = it }, onEnter = ::connect)
+            }
+            Field("Password", password, { password = it }, isPassword = true, focus = first.takeIf { onlyPassword }, onEnter = ::connect)
+            Checkbox("Remember password", remembers) { remembers = it }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.weight(1f))
+                if (canCancel) Button("Cancel", onCancel)
+                Button("Connect", ::connect, isPrimary = true, isEnabled = isComplete)
+            }
+        }
+    }
+    LaunchedEffect(form) { first.requestFocus() }
+    // With a single Mac around, that is the one.
+    LaunchedEffect(found) {
+        val only = found?.singleOrNull() ?: return@LaunchedEffect
+        if (host.isEmpty()) {
+            host = only.host
+            name = only.name
+        }
+    }
+}
+
+@Composable
+private fun FoundRow(mac: FoundMac, isSelected: Boolean, onClick: () -> Unit) {
+    val colors = LocalColors.current
+    val source = remember { MutableInteractionSource() }
+    val isHovered by source.collectIsHoveredAsState()
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control))
+            .background(if (isSelected) colors.accent else if (isHovered) colors.fillPressed else colors.fill)
+            .focusRing(source).clickable(source, null, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(mac.name, Type.strong, if (isSelected) colors.onAccent else colors.ink, Modifier.weight(1f), maxLines = 1)
+        Text(mac.host, color = if (isSelected) colors.onAccent else colors.ink2, maxLines = 1)
+    }
+}

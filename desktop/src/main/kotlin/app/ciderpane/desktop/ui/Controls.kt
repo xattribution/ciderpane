@@ -1,0 +1,180 @@
+package app.ciderpane.desktop.ui
+
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.ciderpane.core.Icon
+
+@Composable
+fun Text(text: String, style: TextStyle = Type.body, color: Color = LocalColors.current.ink, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) =
+    BasicText(text, modifier, style.copy(color = color), maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+
+/** The ring that shows where the keyboard is. */
+@Composable
+fun Modifier.focusRing(source: MutableInteractionSource, radius: RoundedCornerShape = RoundedCornerShape(Radius.control)): Modifier {
+    val isFocused by source.collectIsFocusedAsState()
+    return if (isFocused) border(2.dp, LocalColors.current.ink, radius) else this
+}
+
+@Composable
+fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, isPrimary: Boolean = false, isEnabled: Boolean = true) {
+    val colors = LocalColors.current
+    val source = remember { MutableInteractionSource() }
+    val isPressed by source.collectIsPressedAsState()
+    val isHovered by source.collectIsHoveredAsState()
+    val isActive = isPressed || isHovered
+    val background = when {
+        !isEnabled -> colors.fill
+        isPrimary -> if (isActive) colors.accentPressed else colors.accent
+        else -> if (isActive) colors.fillPressed else colors.fill
+    }
+    Box(
+        modifier.height(36.dp).clip(RoundedCornerShape(Radius.control)).background(background)
+            .focusRing(source)
+            .clickable(source, null, enabled = isEnabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, Type.strong, if (!isEnabled) colors.ink2 else if (isPrimary) colors.onAccent else colors.ink, maxLines = 1)
+    }
+}
+
+/** An icon that does something. Its name shows on hover. */
+@Composable
+fun IconButton(icon: Icon, name: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = LocalColors.current
+    val source = remember { MutableInteractionSource() }
+    val isHovered by source.collectIsHoveredAsState()
+    Tooltip(name, modifier) {
+        Box(
+            Modifier.size(32.dp).clip(RoundedCornerShape(Radius.control))
+                .background(if (isHovered) colors.fillPressed else Color.Transparent)
+                .focusRing(source)
+                .clickable(source, null, role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = name },
+            contentAlignment = Alignment.Center,
+        ) { IconImage(icon, colors.ink) }
+    }
+}
+
+@Composable
+fun Tooltip(text: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val colors = LocalColors.current
+    TooltipArea(
+        tooltip = {
+            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(colors.ink).padding(horizontal = 10.dp, vertical = 5.dp)) {
+                Text(text, Type.small, colors.surface)
+            }
+        },
+        modifier = modifier,
+        delayMillis = 400,
+        content = content,
+    )
+}
+
+@Composable
+fun Field(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    hint: String = "",
+    isPassword: Boolean = false,
+    focus: FocusRequester? = null,
+    onEnter: () -> Unit = {},
+) {
+    val colors = LocalColors.current
+    val source = remember { MutableInteractionSource() }
+    val isFocused by source.collectIsFocusedAsState()
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, Type.small, colors.ink2)
+        BasicTextField(
+            value, onChange,
+            Modifier.fillMaxWidth().semantics { contentDescription = label }
+                .then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
+                .onPreviewKeyEvent { event ->
+                    (event.key == Key.Enter && event.type == KeyEventType.KeyDown).also { if (it) onEnter() }
+                },
+            textStyle = Type.body.copy(color = colors.ink),
+            singleLine = true,
+            cursorBrush = SolidColor(colors.accent),
+            visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(),
+            interactionSource = source,
+            decorationBox = { inner ->
+                Box(
+                    Modifier.height(38.dp).clip(RoundedCornerShape(Radius.control)).background(colors.fill)
+                        .then(if (isFocused) Modifier.border(2.dp, colors.accent, RoundedCornerShape(Radius.control)) else Modifier)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty() && hint.isNotEmpty()) Text(hint, color = colors.ink2)
+                    inner()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+fun Checkbox(label: String, isOn: Boolean, onChange: (Boolean) -> Unit) {
+    val colors = LocalColors.current
+    val source = remember { MutableInteractionSource() }
+    Row(
+        Modifier.toggleable(isOn, source, null, role = Role.Checkbox, onValueChange = onChange).padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            Modifier.size(20.dp).clip(RoundedCornerShape(6.dp)).background(if (isOn) colors.accent else colors.fillPressed).focusRing(source, RoundedCornerShape(6.dp)),
+            contentAlignment = Alignment.Center,
+        ) { if (isOn) IconImage(Icon.Check, colors.onAccent, Modifier.size(14.dp)) }
+        Text(label)
+    }
+}

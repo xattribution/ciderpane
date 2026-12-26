@@ -1,0 +1,110 @@
+package app.ciderpane.desktop
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import app.ciderpane.core.DisplayRequest
+import app.ciderpane.core.Mac
+import app.ciderpane.core.MacBook
+import app.ciderpane.core.SecretBox
+import app.ciderpane.desktop.windows.ClipboardBridge
+import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.Connector
+import java.io.File
+import java.util.Properties
+import org.jetbrains.skia.Image
+
+/** The choices that hold for every Mac. */
+class Settings(private val file: File) {
+    private val values = Properties().apply { if (file.exists()) file.inputStream().use(::load) }
+
+    var ctrlIsCommand by saved("ctrlIsCommand")
+    var playsSound by saved("playsSound")
+
+    private fun saved(name: String) = object {
+        private var state by mutableStateOf(values.getProperty(name, "true").toBoolean())
+
+        operator fun getValue(settings: Settings, property: kotlin.reflect.KProperty<*>) = state
+
+        operator fun setValue(settings: Settings, property: kotlin.reflect.KProperty<*>, value: Boolean) {
+            state = value
+            values.setProperty(name, value.toString())
+            file.absoluteFile.parentFile.mkdirs()
+            file.outputStream().use { values.store(it, null) }
+        }
+    }
+}
+
+/** The last thing each Mac showed, so that the list shows the Macs as they are. Encrypted, as it may show anything. */
+class LastPictures(private val folder: File, private val secrets: SecretBox) {
+    private fun file(id: String) = File(folder, "$id.picture")
+
+    fun load(id: String): ImageBitmap? = runCatching { Image.makeFromEncoded(secrets.open(file(id).readBytes())).toComposeImageBitmap() }.getOrNull()
+
+    fun save(id: String, jpeg: ByteArray) {
+        runCatching {
+            folder.mkdirs()
+            file(id).writeBytes(secrets.seal(jpeg))
+        }
+    }
+
+    fun remove(id: String) {
+        file(id).delete()
+    }
+}
+
+class AppModel(
+    folder: File,
+    secrets: SecretBox,
+    private val connector: Connector = Connector.direct,
+    private val clipboard: (log: (String) -> Unit) -> ClipboardBridge = { ClipboardBridge(log = it) },
+    private val takesKeyboard: Boolean = true,
+) {
+    val book = MacBook(File(folder, "macs.json"), secrets)
+    val settings = Settings(File(folder, "settings.properties"))
+    val pictures = LastPictures(folder, secrets)
+    private val log = SessionLog(File(folder, "session.log"))
+
+    /** The Mac on screen, or null for the list. */
+    var session by mutableStateOf<MacSession?>(null)
+        private set
+
+    fun open(mac: Mac, password: String, display: DisplayRequest) {
+        session?.close()
+        session = MacSession(mac, password, display, settings, pictures, connector, clipboard(log::write), takesKeyboard, log::write) { book.markProved(mac.id) }
+    }
+
+    /** Opens the same Mac again, with a new [password] if the old one was wrong. */
+    fun retry(password: String?, display: DisplayRequest) {
+        val old = session ?: return
+        val mac = book.macs.value.find { it.id == old.mac.id } ?: old.mac
+        if (password != null && mac.sealedPassword != null) book.save(mac, password)
+        open(mac, password ?: old.password, display)
+    }
+
+    fun leave() {
+        session?.close()
+        session = null
+    }
+
+    suspend fun quit() {
+        session?.closeAndWait()
+    }
+}
+
+/** What happened in recent sessions, for finding faults. It never holds passwords, typed text or names. */
+class SessionLog(private val file: File) {
+    @Synchronized
+    fun write(text: String) {
+        runCatching {
+            file.parentFile.mkdirs()
+            if (file.length() > MAX_BYTES) file.delete()
+            file.appendText("${java.time.LocalDateTime.now()} $text\n")
+        }
+    }
+
+    private companion object {
+        const val MAX_BYTES = 1_000_000L
+    }
+}
