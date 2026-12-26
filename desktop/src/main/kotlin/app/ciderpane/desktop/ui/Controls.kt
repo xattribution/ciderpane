@@ -84,21 +84,27 @@ fun Button(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, is
     }
 }
 
-/** An icon that does something. Its name shows on hover. */
+/** An icon that does something. Its name shows on hover. What stays on until pressed again is filled while it is. */
 @Composable
-fun IconButton(icon: Icon, name: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun IconButton(icon: Icon, name: String, onClick: () -> Unit, modifier: Modifier = Modifier, isOn: Boolean = false) {
     val colors = LocalColors.current
     val source = remember { MutableInteractionSource() }
     val isHovered by source.collectIsHoveredAsState()
     Tooltip(name, modifier) {
         Box(
             Modifier.size(32.dp).clip(RoundedCornerShape(Radius.control))
-                .background(if (isHovered) colors.fillPressed else Color.Transparent)
+                .background(
+                    when {
+                        isOn -> if (isHovered) colors.accentPressed else colors.accent
+                        isHovered -> colors.fillPressed
+                        else -> Color.Transparent
+                    },
+                )
                 .focusRing(source)
                 .clickable(source, null, role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = name },
             contentAlignment = Alignment.Center,
-        ) { IconImage(icon, colors.ink) }
+        ) { IconImage(icon, if (isOn) colors.onAccent else colors.ink) }
     }
 }
 

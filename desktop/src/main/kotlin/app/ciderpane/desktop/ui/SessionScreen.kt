@@ -39,6 +39,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.onSizeChanged
@@ -58,53 +59,56 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.skia.Rect
 
-/** The Mac fills the window. A slim bar above it holds the few controls; full screen hides the bar. */
+/** The Mac fills the window. A slim bar above it holds the few controls; in full screen it lies over the Mac and hides. */
 @Composable
 fun SessionScreen(
     session: MacSession,
     settings: Settings,
     isFullScreen: Boolean,
     onFullScreen: () -> Unit,
+    onMinimize: () -> Unit,
     onLeave: () -> Unit,
     onRetry: (password: String?) -> Unit,
 ) {
     val state by session.state.collectAsState()
-    var isBarShown by remember { mutableStateOf(false) }
+    val bar = remember(session, isFullScreen) { FullScreenBarState(settings) }
     DisposableEffect(session, onFullScreen) {
         session.onFullScreen = onFullScreen
         onDispose { session.setCapturing(false) }
     }
     Column(Modifier.fillMaxSize().background(Color.Black)) {
-        if (!isFullScreen) Bar(session, settings, false, onFullScreen, onLeave, Modifier.fillMaxWidth())
+        if (!isFullScreen) Bar(session, settings, onFullScreen, onLeave)
         Box(Modifier.fillMaxSize()) {
-            Picture(session, isLive = state is LinkState.Live, watchesTopEdge = isFullScreen, onTopEdge = { isBarShown = true }, onAway = { isBarShown = false })
-            if (isFullScreen && (isBarShown || state is LinkState.Ended)) {
-                Bar(session, settings, true, onFullScreen, onLeave, Modifier.align(Alignment.TopCenter).clip(RoundedCornerShape(bottomStart = Radius.region, bottomEnd = Radius.region)))
-            }
+            Picture(session, isLive = state is LinkState.Live, bar.takeIf { isFullScreen })
+            if (isFullScreen) FullScreenBar(session, settings, bar, isNeeded = state is LinkState.Ended, onFullScreen, onMinimize, onLeave)
             Status(session, state, onLeave, onRetry)
         }
     }
 }
 
 @Composable
-private fun Bar(session: MacSession, settings: Settings, isFullScreen: Boolean, onFullScreen: () -> Unit, onLeave: () -> Unit, modifier: Modifier) {
-    val colors = LocalColors.current
+private fun Bar(session: MacSession, settings: Settings, onFullScreen: () -> Unit, onLeave: () -> Unit) {
     Row(
-        modifier.height(40.dp).background(colors.page).padding(horizontal = 6.dp),
+        Modifier.fillMaxWidth().height(40.dp).background(LocalColors.current.page).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         IconButton(Icon.Back, "Disconnect", onLeave)
-        if (!isFullScreen) Spacer(Modifier.weight(1f))
-        IconButton(if (settings.ctrlIsCommand) Icon.Command else Icon.Control, if (settings.ctrlIsCommand) "Ctrl is Command" else "Ctrl is Control", session::toggleCtrlIsCommand)
-        IconButton(if (settings.playsSound) Icon.Sound else Icon.Muted, if (settings.playsSound) "Mute" else "Unmute", session::toggleSound)
-        IconButton(if (isFullScreen) Icon.Window else Icon.FullScreen, if (isFullScreen) "Leave full screen (Ctrl+Alt+Enter)" else "Full screen (Ctrl+Alt+Enter)", onFullScreen)
+        Spacer(Modifier.weight(1f))
+        Choices(session, settings)
+        IconButton(Icon.FullScreen, "Full screen (Ctrl+Alt+Enter)", onFullScreen)
     }
+}
+
+@Composable
+internal fun Choices(session: MacSession, settings: Settings) {
+    IconButton(if (settings.ctrlIsCommand) Icon.Command else Icon.Control, if (settings.ctrlIsCommand) "Ctrl is Command" else "Ctrl is Control", session::toggleCtrlIsCommand)
+    IconButton(if (settings.playsSound) Icon.Sound else Icon.Muted, if (settings.playsSound) "Mute" else "Unmute", session::toggleSound)
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Picture(session: MacSession, isLive: Boolean, watchesTopEdge: Boolean, onTopEdge: () -> Unit, onAway: () -> Unit) {
+private fun Picture(session: MacSession, isLive: Boolean, bar: FullScreenBarState?) {
     val density = LocalDensity.current.density
     val focus = remember { FocusRequester() }
     var area by remember { mutableStateOf(IntSize.Zero) }
@@ -114,18 +118,10 @@ private fun Picture(session: MacSession, isLive: Boolean, watchesTopEdge: Boolea
         session.live.collectLatest { live -> live?.cursor?.collect { value = it } }
     }
     val pointer = remember(cursor.image, cursor.isVisible, density, isLive) { if (isLive) MacCursor.icon(cursor, density) else PointerIcon.Default }
-    var atEdge by remember { mutableStateOf(false) }
 
     LaunchedEffect(isLive, isWindowFocused, hasFocus) {
         session.setCapturing(isLive && isWindowFocused && hasFocus)
         if (isLive && isWindowFocused && !hasFocus) focus.requestFocus()
-    }
-    // A pointer that only passes the edge on its way to the Mac's menu bar shouldn't bring up the bar.
-    LaunchedEffect(atEdge) {
-        if (atEdge) {
-            delay(500)
-            onTopEdge()
-        }
     }
 
     fun picture(): Rect? = session.surface.size?.let { (width, height) -> fitInside(area, width, height) }
@@ -150,11 +146,10 @@ private fun Picture(session: MacSession, isLive: Boolean, watchesTopEdge: Boolea
             .onPointerEvent(PointerEventType.Move) { event ->
                 val position = event.changes.first().position
                 onMac(position)?.let { (x, y) -> session.movePointer(x, y) }
-                if (watchesTopEdge) {
-                    atEdge = position.y < 2 && position.x in area.width / 3f..area.width * 2 / 3f
-                    if (position.y > 90 * density) onAway()
-                }
+                // Something dragged to the top of the Mac isn't a call for the bar.
+                bar?.isAtEdge = position.y < 2 && !event.buttons.areAnyPressed && bar.covers(position.x, area.width)
             }
+            .onPointerEvent(PointerEventType.Exit) { bar?.isAtEdge = false }
             .onPointerEvent(PointerEventType.Press) { event ->
                 focus.requestFocus()
                 press(event.button, true, onMac(event.changes.first().position), session)

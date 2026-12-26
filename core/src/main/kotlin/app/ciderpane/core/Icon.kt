@@ -10,6 +10,8 @@ enum class Icon(val path: String) {
     Muted("M4 9.5 V14.5 H7.5 L12 18.5 V5.5 L7.5 9.5 Z M16 9.5 L21 14.5 M21 9.5 L16 14.5"),
     FullScreen("M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15"),
     Window("M9 4 V9 H4 M20 9 H15 V4 M15 20 V15 H20 M4 15 H9 V20"),
+    Minimize("M6 12 H18"),
+    Pin("M8.5 4 H15.5 M10 4 V10 L7 14 H17 L14 10 V4 M12 14 V20"),
     Screen("M3 5 H21 V16.5 H3 Z M12 16.5 V20 M8 20 H16"),
     Control("M6 14 L12 8 L18 14"),
     Command("M9 9 V6.5 A2.5 2.5 0 1 0 6.5 9 H17.5 A2.5 2.5 0 1 0 15 6.5 V17.5 A2.5 2.5 0 1 0 17.5 15 H6.5 A2.5 2.5 0 1 0 9 17.5 Z"),

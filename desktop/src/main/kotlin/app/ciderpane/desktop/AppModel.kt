@@ -19,15 +19,19 @@ import org.jetbrains.skia.Image
 class Settings(private val file: File) {
     private val values = Properties().apply { if (file.exists()) file.inputStream().use(::load) }
 
-    var ctrlIsCommand by saved("ctrlIsCommand")
-    var playsSound by saved("playsSound")
+    var ctrlIsCommand by saved("ctrlIsCommand", true, String::toBooleanStrictOrNull)
+    var playsSound by saved("playsSound", true, String::toBooleanStrictOrNull)
 
-    private fun saved(name: String) = object {
-        private var state by mutableStateOf(values.getProperty(name, "true").toBoolean())
+    /** Whether the bar stays in full screen, and where along the top it is: 0 is the left end, 1 the right. */
+    var isBarPinned by saved("isBarPinned", false, String::toBooleanStrictOrNull)
+    var barPlace by saved("barPlace", 0.5f) { text -> text.toFloatOrNull()?.takeIf { it in 0f..1f } }
+
+    private fun <T : Any> saved(name: String, default: T, read: (String) -> T?) = object {
+        private var state by mutableStateOf(values.getProperty(name)?.let(read) ?: default)
 
         operator fun getValue(settings: Settings, property: kotlin.reflect.KProperty<*>) = state
 
-        operator fun setValue(settings: Settings, property: kotlin.reflect.KProperty<*>, value: Boolean) {
+        operator fun setValue(settings: Settings, property: kotlin.reflect.KProperty<*>, value: T) {
             state = value
             values.setProperty(name, value.toString())
             file.absoluteFile.parentFile.mkdirs()

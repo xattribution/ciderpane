@@ -99,6 +99,7 @@ fun runApp(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find
                         session, model.settings,
                         isFullScreen = window.placement == WindowPlacement.Fullscreen,
                         onFullScreen = ::toggleFullScreen,
+                        onMinimize = { window.isMinimized = true },
                         onLeave = {
                             leaveFullScreen()
                             model.leave()
