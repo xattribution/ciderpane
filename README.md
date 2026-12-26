@@ -22,6 +22,8 @@ gradlew :desktop:phoneMac               a pretend Mac for an emulator, at 10.0.2
 gradlew :android:connectedAndroidTest   touch, typing and sound tests on an emulator
 ```
 
+The Android app is signed with your PC's test key unless `signing` in `local.properties` names a `keystore.properties` file with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`.
+
 If Windows complains about long paths, set `CIDERPANE_BUILD_DIR` to a short folder.
 
 ## Parts

@@ -1,7 +1,13 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+/** Where the release key is: "signing" in local.properties names a file with storeFile, storePassword, keyAlias and keyPassword. */
+fun properties(file: File) = Properties().apply { if (file.exists()) file.inputStream().use(::load) }
+val releaseKey = properties(rootProject.file("local.properties")).getProperty("signing")?.let(::File)
 
 android {
     namespace = "app.ciderpane.android"
@@ -18,10 +24,20 @@ android {
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    signingConfigs {
+        if (releaseKey != null) create("release") {
+            val key = properties(releaseKey)
+            // A wrong path must stop the build, not sign with the test key.
+            storeFile = releaseKey.resolveSibling(checkNotNull(key.getProperty("storeFile")) { "no key in $releaseKey" })
+            storePassword = key.getProperty("storePassword")
+            keyAlias = key.getProperty("keyAlias")
+            keyPassword = key.getProperty("keyPassword")
+        }
+    }
     buildTypes {
         release {
-            // This PC's own test key, which installs anywhere. A store needs a real one.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without a release key, this PC's own test key.
+            signingConfig = signingConfigs.getByName(if (releaseKey != null) "release" else "debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
