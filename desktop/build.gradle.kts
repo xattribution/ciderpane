@@ -94,3 +94,36 @@ tasks.register("signedApp") {
         println("signed ${files.size} files")
     }
 }
+
+// An installer for the Windows app, signed when SIGN is set as for signedApp: gradlew :desktop:installer
+tasks.register("installer") {
+    val signer = System.getenv("SIGN")
+    dependsOn(if (signer != null) "signedApp" else "createDistributable")
+    val app = layout.buildDirectory.dir("compose/binaries/main/app/Ciderpane").get().asFile
+    val out = layout.buildDirectory.dir("installer").get().asFile
+    val script = file("setup.nsi")
+    val version = compose.desktop.application.nativeDistributions.packageVersion!!
+    // Another name makes a separate copy, to try the installer without touching the real app.
+    val name = providers.gradleProperty("installName").getOrElse("Ciderpane")
+    val nsis = System.getenv("MAKENSIS") ?: "C:/Program Files (x86)/NSIS/makensis.exe"
+    val bash = "C:/Program Files/Git/bin/bash.exe"
+    doLast {
+        fun run(vararg command: String) {
+            val result = ProcessBuilder(*command).apply { environment()["SIGN_NAME"] = "Ciderpane" }.inheritIO().start().waitFor()
+            check(result == 0) { "${command.first()} failed with $result." }
+        }
+        out.mkdirs()
+        val setup = out.resolve("$name-Setup.exe")
+        val options = mutableListOf("-V2", "-WX", "-DNAME=$name", "-DVERSION=$version", "-DAPP=$app", "-DOUT=$setup")
+        // NSIS makes the uninstaller itself, and hands it to this to be signed.
+        val hand = out.resolve("sign.cmd")
+        if (signer != null) {
+            hand.writeText("@\"$bash\" \"${signer.replace('\\', '/')}\" \"%~1\"\r\n@exit /b %ERRORLEVEL%\r\n")
+            options += "-DSIGNER=$hand"
+        }
+        run(nsis, *options.toTypedArray(), script.path)
+        hand.delete()
+        if (signer != null) run(bash, signer.replace('\\', '/'), setup.path.replace('\\', '/'))
+        println("made $setup")
+    }
+}

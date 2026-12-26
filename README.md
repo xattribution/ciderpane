@@ -15,6 +15,7 @@ Needs Windows, JDK 21, and the Android SDK (set `sdk.dir` in `local.properties`)
 ```
 gradlew :desktop:createDistributable    the Windows app, with its own Java
 SIGN=signer.sh gradlew :desktop:signedApp   the same, signed (from Git Bash)
+gradlew :desktop:installer              an installer for it, signed too when SIGN is set (needs NSIS 3)
 gradlew :android:assembleRelease        the Android app
 gradlew test                            all tests that need no phone
 gradlew :desktop:demo                   the Windows app against a pretend Mac

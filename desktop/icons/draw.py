@@ -71,6 +71,11 @@ at = lambda s: (full if s >= 40 else small).resize((s, s), Image.LANCZOS)
 sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 at(256).save(ROOT / "desktop/src/main/resources/icon.png")
 at(256).save(ROOT / "desktop/icons/ciderpane.ico", sizes=[(s, s) for s in sizes], append_images=[at(s) for s in sizes[:-1]])
+# The side of the installer's last page, at twice its size for sharp screens.
+side = Image.new("RGB", (328, 628)); top, end = ([int(c[i:i + 2], 16) for i in (1, 3, 5)] for c in TILE)
+for y in range(628): side.paste(tuple(round(a + (b - a) * y / 627) for a, b in zip(top, end)), (0, y, 328, y + 1))
+mug = pixels(svg(FULL, (22.7, 22.6, 60), False)).resize((236, 236), Image.LANCZOS)
+side.paste(mug, (46, 196), mug); side.save(ROOT / "desktop/icons/setup.bmp")
 (ROOT / "desktop/icons/ciderpane.svg").write_text(svg(FULL, (20.2, 18.4, 66), True), encoding="utf8", newline="\n")
 res = ROOT / "android/src/main/res/drawable"
 (res / "ic_mug.xml").write_text(android(FULL), encoding="utf8", newline="\n")
