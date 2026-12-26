@@ -1,3 +1,5 @@
+<img src="desktop/src/main/resources/icon.png" width="96" alt="A mug of cider">
+
 # Ciderpane
 
 See and use a Mac from Windows or Android, through the Screen Sharing that macOS already has. Nothing is installed on the Mac.

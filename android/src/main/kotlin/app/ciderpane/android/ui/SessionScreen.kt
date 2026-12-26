@@ -199,7 +199,7 @@ private fun MacKeysRow(typist: Typist) {
 private fun RowScope.MacKey(label: String, name: String, isDown: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.height(40.dp).weight(1f, fill = false).width(72.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (isDown) MaterialTheme.colorScheme.primary else Color(0xFF333338))
+            .background(if (isDown) MaterialTheme.colorScheme.primary else Color(0xFF373130))
             .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = name },
         contentAlignment = Alignment.Center,
     ) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium) }

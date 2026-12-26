@@ -11,7 +11,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Every color in the app. Accent is for the main action and for what is on; bad is for errors. Nothing else has color. */
+/**
+ * Every color in the app. Accent, cider red, only ever fills: it is for the main action and for what is on; bad is for removing. Nothing else has color:
+ * a red outline would look like a mistake in the field, so what has the focus is outlined in ink.
+ */
 class Colors(
     val isDark: Boolean,
     val page: Color,
@@ -28,17 +31,17 @@ class Colors(
 
 private val light = Colors(
     isDark = false,
-    page = Color(0xFFECECEF), surface = Color(0xFFFFFFFF), fill = Color(0xFFEFEFF2), fillPressed = Color(0xFFDEDEE3),
-    ink = Color(0xFF17171A), ink2 = Color(0xFF5C5C64),
-    accent = Color(0xFF0066DB), accentPressed = Color(0xFF0054B5), onAccent = Color.White,
+    page = Color(0xFFEFECEB), surface = Color(0xFFFFFFFF), fill = Color(0xFFF2EFEE), fillPressed = Color(0xFFE2DDDB),
+    ink = Color(0xFF1B1716), ink2 = Color(0xFF635B59),
+    accent = Color(0xFFA52A1D), accentPressed = Color(0xFF872016), onAccent = Color.White,
     bad = Color(0xFFC92A1E),
 )
 
 private val dark = Colors(
     isDark = true,
-    page = Color(0xFF161618), surface = Color(0xFF242427), fill = Color(0xFF333338), fillPressed = Color(0xFF424248),
-    ink = Color(0xFFF3F3F5), ink2 = Color(0xFFA6A6AF),
-    accent = Color(0xFF1A6FE0), accentPressed = Color(0xFF155CBC), onAccent = Color.White,
+    page = Color(0xFF181514), surface = Color(0xFF272221), fill = Color(0xFF373130), fillPressed = Color(0xFF47403E),
+    ink = Color(0xFFF5F2F1), ink2 = Color(0xFFADA4A1),
+    accent = Color(0xFFC94232), accentPressed = Color(0xFFA83426), onAccent = Color.White,
     bad = Color(0xFFFF7A6E),
 )
 

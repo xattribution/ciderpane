@@ -20,25 +20,25 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 import app.ciderpane.core.Icon
 
-// Neutral surfaces and one accent, the same as on Windows. Red is for errors and for removing.
+// Neutral surfaces and one accent, cider red, the same as on Windows. The brighter red is for removing.
 private val light = lightColorScheme(
-    primary = Color(0xFF0066DB), onPrimary = Color.White,
-    background = Color(0xFFECECEF), onBackground = Color(0xFF17171A),
-    surface = Color(0xFFFFFFFF), onSurface = Color(0xFF17171A), onSurfaceVariant = Color(0xFF5C5C64),
-    surfaceVariant = Color(0xFFEFEFF2), surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFEFEFF2), surfaceContainerHighest = Color(0xFFDEDEE3),
-    secondaryContainer = Color(0xFFDEDEE3), onSecondaryContainer = Color(0xFF17171A),
-    error = Color(0xFFC92A1E), outline = Color(0xFF7A7A83),
+    primary = Color(0xFFA52A1D), onPrimary = Color.White,
+    background = Color(0xFFEFECEB), onBackground = Color(0xFF1B1716),
+    surface = Color(0xFFFFFFFF), onSurface = Color(0xFF1B1716), onSurfaceVariant = Color(0xFF635B59),
+    surfaceVariant = Color(0xFFF2EFEE), surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFF2EFEE), surfaceContainerHighest = Color(0xFFE2DDDB),
+    secondaryContainer = Color(0xFFE2DDDB), onSecondaryContainer = Color(0xFF1B1716),
+    error = Color(0xFFC92A1E), outline = Color(0xFF817875),
 )
 
 private val dark = darkColorScheme(
-    primary = Color(0xFF1A6FE0), onPrimary = Color.White,
-    background = Color(0xFF161618), onBackground = Color(0xFFF3F3F5),
-    surface = Color(0xFF242427), onSurface = Color(0xFFF3F3F5), onSurfaceVariant = Color(0xFFA6A6AF),
-    surfaceVariant = Color(0xFF333338), surfaceContainer = Color(0xFF2C2C30),
-    surfaceContainerHigh = Color(0xFF333338), surfaceContainerHighest = Color(0xFF424248),
-    secondaryContainer = Color(0xFF424248), onSecondaryContainer = Color(0xFFF3F3F5),
-    error = Color(0xFFFF7A6E), outline = Color(0xFF8A8A93),
+    primary = Color(0xFFC94232), onPrimary = Color.White,
+    background = Color(0xFF181514), onBackground = Color(0xFFF5F2F1),
+    surface = Color(0xFF272221), onSurface = Color(0xFFF5F2F1), onSurfaceVariant = Color(0xFFADA4A1),
+    surfaceVariant = Color(0xFF373130), surfaceContainer = Color(0xFF302A29),
+    surfaceContainerHigh = Color(0xFF373130), surfaceContainerHighest = Color(0xFF47403E),
+    secondaryContainer = Color(0xFF47403E), onSecondaryContainer = Color(0xFFF5F2F1),
+    error = Color(0xFFFF7A6E), outline = Color(0xFF928986),
 )
 
 @Composable

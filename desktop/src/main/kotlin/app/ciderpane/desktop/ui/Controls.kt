@@ -150,7 +150,7 @@ fun Field(
             decorationBox = { inner ->
                 Box(
                     Modifier.height(38.dp).clip(RoundedCornerShape(Radius.control)).background(colors.fill)
-                        .then(if (isFocused) Modifier.border(2.dp, colors.accent, RoundedCornerShape(Radius.control)) else Modifier)
+                        .then(if (isFocused) Modifier.border(2.dp, colors.ink, RoundedCornerShape(Radius.control)) else Modifier)
                         .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
