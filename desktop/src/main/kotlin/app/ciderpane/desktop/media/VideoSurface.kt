@@ -70,8 +70,10 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
         // Enlarging needs the sharper filter. At half size the plain one averages exactly four pixels.
         val sampling: SamplingMode = if (scale > 1.001f) SamplingMode.CATMULL_ROM else FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE)
         val builder = RuntimeShaderBuilder(if (picture.planes.size == 2) twoPlanes else threePlanes)
-        listOf("luma", "chroma", "chroma2").zip(picture.planes).forEach { (name, plane) ->
-            builder.child(name, plane.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, if (name == "luma") sampling else if (picture.planes.size == 2) NEAREST else LINEAR, null))
+        // Each of these keeps its whole picture in memory until it is closed.
+        val planes = listOf("luma", "chroma", "chroma2").zip(picture.planes).map { (name, plane) ->
+            plane.makeShader(FilterTileMode.CLAMP, FilterTileMode.CLAMP, if (name == "luma") sampling else if (picture.planes.size == 2) NEAREST else LINEAR, null)
+                .also { builder.child(name, it) }
         }
         if (picture.planes.size == 2) builder.uniform("last", (picture.width + 1) / 2 - 1f, (picture.height + 1) / 2 - 1f)
         val (offset, lumaGain, chromaGain) = if (picture.isFullRange) Triple(0f, 1f, 1f) else Triple(16f / 255, 255f / 219, 255f / 224)
@@ -87,6 +89,7 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
         canvas.restore()
         shader.close()
         builder.close()
+        planes.forEach { it.close() }
         true
     }
 

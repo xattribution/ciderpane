@@ -33,7 +33,8 @@ compose.desktop {
     application {
         mainClass = "app.ciderpane.desktop.MainKt"
         // This collector pauses for under a millisecond, so it never costs a picture.
-        jvmArgs("-XX:+UseZGC", "-XX:+ZGenerational", "-Xmx1g")
+        // The soft limit makes it collect early instead of filling the whole gigabyte, which is there for a large clipboard.
+        jvmArgs("-XX:+UseZGC", "-XX:+ZGenerational", "-Xms32m", "-Xmx1g", "-XX:SoftMaxHeapSize=128m")
         nativeDistributions {
             packageName = "Ciderpane"
             packageVersion = "1.0.0"
