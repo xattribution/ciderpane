@@ -88,7 +88,7 @@ A paired viewer may pair again, as one that has forgotten the host would. The ho
 
 | Kind | Name | From | Limit | Body |
 |---|---|---|---|---|
-| 1 | hello | both | 64 Ki | JSON: `version`, `name`, `kind` (`phone`, `tablet`, `tv`, `pc`, `mac`), `abilities`, `transports`, `addresses` (`host`, `port`), `paired`, `pin` |
+| 1 | hello | both | 64 Ki | JSON: `version`, `name`, `kind` (`phone`, `tablet`, `tv`, `pc`, `mac`; a headset says `tablet`), `abilities`, `transports`, `addresses` (`host`, `port`), `paired`, `pin` |
 | 2 | pair | both | 64 Ki | JSON: `step`, `number`, `method`, `left` |
 | 3 | displays | H | 64 Ki | JSON: `displays`, each with `id`, `name`, `width`, `height`, `density`, `virtual` |
 | 4 | open | V | 64 Ki | JSON: `display`, `size` (longest side in pixels, 0 for all), `codecs` (what the viewer can show, best first: `h265`, `h265-444`), `fps`, `mbps`, `sound`, `keyboard` (the viewer has real keys, so the host needn't show its own) |
