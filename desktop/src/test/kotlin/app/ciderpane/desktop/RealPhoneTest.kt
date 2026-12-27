@@ -62,7 +62,7 @@ class RealPhoneTest {
         assumeTrue(adb != null && serial != null)
         run("forward", "tcp:$PORT", "tcp:47665")
         shell("input keyevent WAKEUP; wm dismiss-keyguard; cmd statusbar collapse; am force-stop com.google.android.settings.intelligence; am start -S -a android.settings.SETTINGS >/dev/null")
-        share("--es viewer ${identity.id}")
+        share("--ez clear true --es viewer ${identity.id}")
         open()
     }
 
@@ -177,6 +177,52 @@ class RealPhoneTest {
         until("the open shape", 15_000) { session.surface.size == first }
         shell("cmd device_state state reset")
         assertEquals(first, session.surface.size)
+    }
+
+    /** The person says yes on both sides, and each knows the other from then on. */
+    @Test
+    fun `is paired by the digits on both screens`() {
+        session.close()
+        share("--ez clear true")
+        shell("cmd device_state state 0; am start -n app.ciderpane/app.ciderpane.android.MainActivity")
+        Thread.sleep(1500)
+        if ("Can see and control it" !in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml")) press("Share this phone")
+        Thread.sleep(1000)
+        val pairing = app.ciderpane.core.PhonePairing(listOf(Address("127.0.0.1", PORT)), identity, PhoneSession.thisPc(), log::add)
+        waitFor("the digits here") { pairing.state.value is app.ciderpane.core.PhonePairing.State.Compare }
+        Thread.sleep(1000)
+        shell("screencap -d ${shell("dumpsys SurfaceFlinger --display-id | grep -oE '^Display [0-9]+' | grep -oE '[0-9]+' | tail -1")} -p /sdcard/s.png")
+        run("pull", "/sdcard/s.png", File(output, "pairing.png").path)
+        val digits = (pairing.state.value as app.ciderpane.core.PhonePairing.State.Compare).digits
+        assertTrue(digits.take(3) + " " + digits.drop(3) in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"), "$digits is on the phone")
+        press("Allow")
+        pairing.confirm()
+        waitFor("both agreeing") { pairing.state.value is app.ciderpane.core.PhonePairing.State.Paired }
+        val phone = (pairing.state.value as app.ciderpane.core.PhonePairing.State.Paired).phone
+        assertEquals(phoneKey(), phone.key)
+        open()
+        Thread.sleep(500)
+        assertTrue("Viewing now" in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"))
+        shoot("viewing")
+        press("Remove ${PhoneSession.thisPc().name}")
+        waitFor("being removed") { session.state.value is LinkState.Ended }
+        shell("cmd device_state state reset")
+    }
+
+    private fun waitFor(what: String, isSo: () -> Boolean) {
+        val end = System.nanoTime() + 10_000_000_000
+        while (!isSo()) {
+            assertTrue(System.nanoTime() < end, "$what didn't happen\n${log.joinToString("\n")}")
+            Thread.sleep(50)
+        }
+    }
+
+    /** Taps what has this text, on the phone itself. */
+    private fun press(text: String) {
+        shell("uiautomator dump /sdcard/u.xml")
+        val (left, top, right, bottom) = Regex("""<node [^>]*(?:text|content-desc)="$text"[^>]*bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(shell("cat /sdcard/u.xml"))?.groupValues?.drop(1)?.map(String::toInt) ?: error("no $text")
+        shell("input tap ${(left + right) / 2} ${(top + bottom) / 2}")
+        Thread.sleep(300)
     }
 
     private companion object {

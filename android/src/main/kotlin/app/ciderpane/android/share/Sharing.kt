@@ -11,7 +11,6 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.edit
-import app.ciderpane.android.BuildConfig
 import app.ciderpane.android.CiderpaneApp
 import app.ciderpane.android.KeystoreSecrets
 import app.ciderpane.android.adb.Adb
@@ -177,10 +176,9 @@ class Sharing(private val app: CiderpaneApp) {
     private suspend fun helper(): IHelper? {
         val running = HelperProvider.helper.value ?: withTimeoutOrNull(1500) { HelperProvider.helper.filterNotNull().first() }
         if (running != null) {
-            val version = runCatching { running.version() }.getOrNull()
-            if (version == BuildConfig.VERSION_CODE) return running
+            if (runCatching { running.apk() }.getOrNull() == app.applicationInfo.sourceDir) return running
             // From before an update: it has the rights to put the new one in its place.
-            log("replacing the helper of version $version")
+            log("replacing the helper from before the update")
             runCatching { running.renew() }
             withTimeoutOrNull(HELPER_MS) { HelperProvider.helper.first { it != null && it != running } }?.let { return it }
         }
@@ -255,7 +253,12 @@ class Sharing(private val app: CiderpaneApp) {
             val helper = HelperProvider.helper.value ?: throw IOException(
                 if (isSetUp()) "The phone needs Wi-Fi once to start sharing again." else "Finish “Share this phone” in Ciderpane on the phone.",
             )
-            return ScrcpyScreen(helper, request, outlet, ::log)
+            return try {
+                ScrcpyScreen(helper, request, outlet, ::log)
+            } catch (failure: Exception) {
+                log("scrcpy didn't start: $failure")
+                throw IOException("The phone couldn't start sharing its screen.")
+            }
         }
     }
 

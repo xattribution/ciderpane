@@ -100,15 +100,21 @@ object Helper {
             if (Binder.getCallingUid() != appUid) throw SecurityException("only for $app")
         }
 
-        override fun version(): Int {
+        override fun apk(): String {
             checkCaller()
-            return BuildConfig.VERSION_CODE
+            return System.getenv("CLASSPATH").orEmpty()
         }
 
         override fun open(options: Array<String>): Array<ParcelFileDescriptor> {
             checkCaller()
             servers.forEach { it.destroy() }
-            return start(options)
+            // Binder carries only a few kinds of exceptions, and returns nothing at all for the rest.
+            return try {
+                start(options)
+            } catch (failure: Exception) {
+                Log.w(TAG, "scrcpy didn't start", failure)
+                throw IllegalStateException(failure.message ?: failure.toString())
+            }
         }
 
         override fun end() {
@@ -118,7 +124,7 @@ object Helper {
 
         override fun renew() {
             checkCaller()
-            val apk = apk() ?: return
+            val apk = this@Helper.apk() ?: return
             Log.i(TAG, "renewing")
             ProcessBuilder("sh", "-c", command(apk, app, appUid)).start().waitFor()
             main.post { this@Helper.stop() }
@@ -172,7 +178,7 @@ object Helper {
             return Array(3) { ParcelFileDescriptor.dup(sockets[it].fileDescriptor) }
         } catch (failure: Exception) {
             server.destroy()
-            throw failure as? IllegalStateException ?: IllegalStateException(failure.toString())
+            throw failure
         } finally {
             limit.interrupt()
             waiting.close()

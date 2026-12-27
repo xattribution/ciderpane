@@ -38,7 +38,7 @@ class HelperTest {
     @Test
     fun theHelperGivesTheAppTheScreen() {
         val helper = helper()
-        assertEquals(BuildConfig.VERSION_CODE, helper.version())
+        assertEquals(app.applicationInfo.sourceDir, helper.apk())
         val (video, audio, control) = helper.open(arrayOf("video_codec=h265", "max_size=1280", "send_device_meta=false", "audio=true", "cleanup=true"))
         DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(video)).use { picture ->
             assertEquals("h265", ByteArray(4).also(picture::readFully).decodeToString())

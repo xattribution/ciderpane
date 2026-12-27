@@ -9,6 +9,7 @@ import app.ciderpane.link.Guest
 class ShareForTest : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val app = context.applicationContext as CiderpaneApp
+        if (intent.getBooleanExtra("clear", false)) app.sharing.guests.guests.value.forEach(app.sharing::remove)
         intent.getStringExtra("viewer")?.let { app.sharing.guests.add(Guest(it, "Test PC")) }
         intent.getStringExtra("remove")?.let { app.sharing.host.value?.remove(it) }
         if (intent.getBooleanExtra("on", true)) app.sharing.turnOn() else app.sharing.turnOff()

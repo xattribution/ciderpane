@@ -2,8 +2,8 @@ package app.ciderpane.android.helper;
 
 /** What the app asks of its helper, which runs with the rights of Android's own debugging shell. */
 interface IHelper {
-    /** The app version it was started from. */
-    int version();
+    /** The installed copy of the app it was started from. Each installation and update has a path of its own. */
+    String apk();
 
     /** Starts scrcpy with these options, instead of any that still runs. Returns its picture, sound and control connections, in that order. */
     ParcelFileDescriptor[] open(in String[] options);
