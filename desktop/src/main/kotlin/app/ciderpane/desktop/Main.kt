@@ -21,7 +21,7 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import app.ciderpane.core.DisplayRequest
-import app.ciderpane.core.Mac
+import app.ciderpane.core.Device
 import app.ciderpane.core.fitDisplay
 import app.ciderpane.desktop.ui.LocalColors
 import app.ciderpane.desktop.ui.MacsScreen
@@ -89,7 +89,7 @@ fun runApp(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find
                 return fitDisplay((content.width * density).toInt(), ((content.height - bar) * density).toInt(), density.toDouble())
             }
 
-            fun open(mac: Mac, password: String) = model.open(mac, password, display())
+            fun open(mac: Device, password: String) = model.open(mac, password, display())
 
             Box(Modifier.fillMaxSize()) {
                 if (session == null) {

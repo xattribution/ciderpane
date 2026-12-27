@@ -2,9 +2,10 @@ package app.ciderpane.desktop
 
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.LinkState
-import app.ciderpane.core.Mac
+import app.ciderpane.core.Device
 import app.ciderpane.desktop.windows.ClipboardBridge
 import app.ciderpane.desktop.windows.WindowsSecrets
+import app.ciderpane.link.Address
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession
 import dev.sebastiano.geppetto.session.transport.DatagramOptions
 import dev.sebastiano.geppetto.session.transport.Endpoint
@@ -26,7 +27,7 @@ fun main(args: Array<String>) {
     val port = args.getOrNull(1)?.toInt()
     val demo = if (port == null) DemoMac() else null
     val model = AppModel(folder, WindowsSecrets, demo?.connector ?: nextDoor(port!!), { ClipboardBridge(Clipboard("demo"), { 0 }, it) }, takesKeyboard = false)
-    val mac = Mac(name = "Mac mini", host = "127.0.0.1", port = port ?: 5900, username = DemoMac.USER)
+    val mac = Device(name = "Mac mini", addresses = listOf(Address("127.0.0.1", port ?: 5900)), username = DemoMac.USER)
     model.book.save(mac, DemoMac.PASSWORD)
     model.open(mac, DemoMac.PASSWORD, DisplayRequest(1280, 789, 2))
     val memory = java.lang.management.ManagementFactory.getOperatingSystemMXBean() as com.sun.management.OperatingSystemMXBean

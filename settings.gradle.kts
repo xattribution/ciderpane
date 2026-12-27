@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "ciderpane"
-include(":ard", ":ard-session", ":core", ":desktop", ":android")
+include(":ard", ":ard-session", ":link", ":core", ":desktop", ":android")

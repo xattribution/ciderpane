@@ -1,10 +1,14 @@
 package app.ciderpane.core
 
+import app.ciderpane.link.Address
+import app.ciderpane.link.firstToAnswer
+import app.ciderpane.link.nearestFirst
 import dev.sebastiano.geppetto.session.engine.DecodeStallDetector
 import dev.sebastiano.geppetto.session.engine.EndReason
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.State
 import dev.sebastiano.geppetto.session.transport.Endpoint
+import dev.sebastiano.geppetto.session.transport.TransportException
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
@@ -74,7 +78,7 @@ sealed interface LinkState {
  * Input goes to whichever session is live, and nowhere while there is none.
  */
 class MacLink(
-    private val mac: Mac,
+    private val mac: Device,
     private val password: String,
     display: DisplayRequest,
     private val viewerName: String,
@@ -124,6 +128,10 @@ class MacLink(
             current?.requestKeyframe()
         }
     })
+
+    /** Where the current session's Mac was found. */
+    @Volatile
+    private var foundAt: Address? = null
 
     private val running: Job = scope.launch { run() }
 
@@ -175,10 +183,24 @@ class MacLink(
 
     private suspend fun run() {
         val retries = RetryPolicy()
+        // On another network a home address can belong to a different computer, so one that fails is not the last word.
+        val wrong = LinkedHashMap<Address, State.Ended>()
         while (true) {
             val started = TimeSource.Monotonic.markNow()
             var liveSince: TimeMark? = null
-            val end = attempt(isFirst = _state.value !is LinkState.Reconnecting) { liveSince = TimeSource.Monotonic.markNow() }
+            foundAt = null
+            var end = attempt(mac.addresses.nearestFirst() - wrong.keys, isFirst = _state.value !is LinkState.Reconnecting) { liveSince = TimeSource.Monotonic.markNow() }
+            val at = foundAt
+            if (liveSince == null && at != null && end.reason.canBeAnotherComputer) {
+                wrong[at] = end
+                if (wrong.size < mac.addresses.distinct().size) {
+                    log("${at.reach} address: ${end.reason.log}; trying the others")
+                    continue
+                }
+            }
+            // What the nearest one said counts, unless one of them knew the user name and only the password was wrong.
+            if (liveSince == null) end = wrong.values.find { it.credentialsRejected } ?: wrong.values.firstOrNull() ?: end
+            wrong.clear()
             val pause = retries.next(end.canRetry, liveSince?.elapsedNow(), started.elapsedNow())
             log("session ended: ${end.reason.log}; ${pause?.let { "trying again in $it" } ?: "not trying again"}")
             if (pause == null) {
@@ -191,10 +213,10 @@ class MacLink(
     }
 
     /** One session, from its connection to its end. */
-    private suspend fun attempt(isFirst: Boolean, onLive: () -> Unit): State.Ended {
+    private suspend fun attempt(addresses: List<Address>, isFirst: Boolean, onLive: () -> Unit): State.Ended {
         val size = display.value
         val session = HighPerformanceSession(
-            endpoint = Endpoint(mac.host, mac.port.toUShort()),
+            endpoint = addresses.first().endpoint,
             username = mac.username,
             password = password,
             options = HighPerformanceSession.Options(
@@ -204,7 +226,7 @@ class MacLink(
                 viewerName = viewerName,
                 requiresProof = mac.hasProvedItself,
             ),
-            connector = connector,
+            connector = { _ -> find(addresses) },
             diagnostics = log,
             onSound = speaker::play,
             onPicture = ::show,
@@ -249,6 +271,27 @@ class MacLink(
             current = null
         }
     }
+
+    private suspend fun find(addresses: List<Address>): HighPerformanceSession.Connected {
+        val (address, connected) = firstToAnswer(
+            addresses,
+            isTelling = { it !is TransportException.TimedOut && it !is TransportException.Unreachable },
+            discard = { (_, late) -> late.stream.close() },
+        ) { it to connector.connect(it.endpoint) }
+        foundAt = address
+        if (mac.addresses.size > 1) log("found at its ${address.reach} address")
+        return connected
+    }
+
+    private val Address.endpoint get() = Endpoint(host, port.toUShort())
+
+    /** Whether something else than this Mac may have answered. */
+    private val EndReason.canBeAnotherComputer
+        get() = when (this) {
+            is EndReason.SomeoneElseAtTheMac, EndReason.OwnSessionDeclined, EndReason.HeldByAnotherViewer, EndReason.PortsInUseHere,
+            EndReason.CredentialsTooLong, EndReason.Disconnected -> false
+            else -> true
+        }
 
     /** One picture, on the engine's own picture thread. */
     private fun show(picture: HighPerformanceSession.Picture) {

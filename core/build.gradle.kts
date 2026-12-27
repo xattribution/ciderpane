@@ -7,6 +7,7 @@ kotlin { jvmToolchain(21) }
 
 dependencies {
     api(project(":ard-session"))
+    api(project(":link"))
     api(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)

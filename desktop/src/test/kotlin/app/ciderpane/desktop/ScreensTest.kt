@@ -9,13 +9,14 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.LinkState
-import app.ciderpane.core.Mac
+import app.ciderpane.core.Device
 import app.ciderpane.desktop.ui.MacsScreen
 import app.ciderpane.desktop.ui.CiderpaneTheme
 import app.ciderpane.desktop.ui.SessionScreen
 import app.ciderpane.desktop.windows.ClipboardBridge
 import app.ciderpane.desktop.windows.FoundMac
 import app.ciderpane.desktop.windows.WindowsSecrets
+import app.ciderpane.link.Address
 import java.awt.datatransfer.Clipboard
 import java.io.File
 import kotlin.test.AfterTest
@@ -32,7 +33,7 @@ class ScreensTest {
     private val folder = kotlin.io.path.createTempDirectory("ciderpane").toFile()
     private val output = File(System.getProperty("screens")).apply { mkdirs() }
     private val closing = ArrayList<() -> Unit>()
-    private val found = listOf(FoundMac("Mac mini", "100.64.0.12"), FoundMac("Studio", "Studio.local"))
+    private val found = listOf(FoundMac("Mac mini", listOf("Mac-mini.local", "100.64.0.12")), FoundMac("Studio", "Studio.local"))
 
     @AfterTest
     fun cleanUp() {
@@ -83,13 +84,14 @@ class ScreensTest {
             Stage(1280, 860) { CiderpaneTheme(dark) { MacsScreen(model(), { found }) { _, _ -> } } }.apply { run() }.shoot("add-${if (dark) "dark" else "light"}")
         }
         Stage(480, 640) { CiderpaneTheme(false) { MacsScreen(model(), { found }) { _, _ -> } } }.apply { run() }.shoot("add-small")
+        Stage(1280, 860) { CiderpaneTheme(true) { MacsScreen(model(), { found.take(1) }) { _, _ -> } } }.apply { run() }.shoot("add-one")
     }
 
     @Test
     fun `a session, and the list after it`() {
         val demo = DemoMac()
         val model = model(demo)
-        val mac = Mac(name = "Mac mini", host = "100.64.0.12", username = DemoMac.USER)
+        val mac = Device(name = "Mac mini", addresses = listOf(Address("100.64.0.12", 5900)), username = DemoMac.USER)
         model.book.save(mac, DemoMac.PASSWORD)
         model.open(mac, DemoMac.PASSWORD, DisplayRequest(1280, 820, 1))
         val stage = Stage(1280, 860) { CiderpaneTheme(true) { SessionScreen(model.session!!, model.settings, false, {}, {}, {}, {}) } }
@@ -114,9 +116,9 @@ class ScreensTest {
         stage.shoot("reconnecting")
 
         model.leave()
-        model.book.save(Mac(name = "Studio with a rather long name in the office", host = "b", username = "x"), null)
+        model.book.save(Device(name = "Studio with a rather long name in the office", addresses = listOf(Address("b", 5900)), username = "x"), null)
         Stage(1280, 860) { CiderpaneTheme(false) { MacsScreen(model, { found }) { _, _ -> } } }.apply { run(200) }.shoot("list-two")
-        model.book.macs.value.drop(1).forEach { model.book.remove(it.id) }
+        model.book.devices.value.drop(1).forEach { model.book.remove(it.id) }
         Stage(1280, 860) { CiderpaneTheme(true) { MacsScreen(model, { found }) { _, _ -> } } }.apply { run(200) }.shoot("list-one")
     }
 
@@ -184,7 +186,7 @@ class ScreensTest {
     @Test
     fun `a wrong password`() {
         val model = model(DemoMac())
-        model.open(Mac(name = "Mac mini", host = "x", username = DemoMac.USER), "wrong", DisplayRequest(1280, 820, 1))
+        model.open(Device(name = "Mac mini", addresses = listOf(Address("x", 5900)), username = DemoMac.USER), "wrong", DisplayRequest(1280, 820, 1))
         val stage = Stage(1280, 860) { CiderpaneTheme(false) { SessionScreen(model.session!!, model.settings, false, {}, {}, {}, {}) } }
         stage.run(8_000) { model.session!!.state.value is LinkState.Ended }
         stage.run(300)

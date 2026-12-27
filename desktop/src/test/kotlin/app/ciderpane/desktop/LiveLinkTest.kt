@@ -2,11 +2,14 @@ package app.ciderpane.desktop
 
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.LinkState
-import app.ciderpane.core.Mac
+import app.ciderpane.core.Device
 import app.ciderpane.desktop.windows.ClipboardBridge
 import app.ciderpane.desktop.windows.WindowsSecrets
+import app.ciderpane.link.Address
+import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.Connector
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButton
 import dev.sebastiano.geppetto.session.testing.ScriptedMac.Received
+import dev.sebastiano.geppetto.session.transport.Endpoint
 import java.awt.datatransfer.Clipboard
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
@@ -30,10 +33,10 @@ class LiveLinkTest {
     private var progress: () -> String = { "" }
     private val closing = ArrayList<() -> Unit>()
 
-    private fun connect(demo: DemoMac, password: String = DemoMac.PASSWORD): MacSession {
+    private fun connect(demo: DemoMac, password: String = DemoMac.PASSWORD, addresses: List<Address> = listOf(Address("studio", 5900)), connector: Connector = demo.connector): MacSession {
         closing += demo::close
-        val mac = Mac(name = "Studio", host = "studio", username = DemoMac.USER)
-        val session = MacSession(mac, password, DisplayRequest(1000, 700, 1), Settings(folder.resolve("s")), LastPictures(folder, WindowsSecrets), demo.connector, ClipboardBridge(clipboard, { clipboardChanges }), takesKeyboard = false, { notes += it }) { notes += "proved" }
+        val mac = Device(name = "Studio", addresses = addresses, username = DemoMac.USER)
+        val session = MacSession(mac, password, DisplayRequest(1000, 700, 1), Settings(folder.resolve("s")), LastPictures(folder, WindowsSecrets), connector, ClipboardBridge(clipboard, { clipboardChanges }), takesKeyboard = false, { notes += it }) { notes += "proved" }
         progress = { "state ${session.state.value}, picture ${session.surface.size}, $demo" }
         closing.add(0) { session.close() }
         return session
@@ -113,6 +116,19 @@ class LiveLinkTest {
         val session = connect(DemoMac(), password = "wrong")
         until("the end") { session.state.value is LinkState.Ended }
         assertTrue(assertIs<LinkState.Ended>(session.state.value).needsPassword)
+    }
+
+    @Test
+    fun `another computer at the home address is passed over for the Mac at the next one`() {
+        val stranger = java.net.ServerSocket(0, 5, java.net.InetAddress.getLoopbackAddress())
+        closing += stranger::close
+        kotlin.concurrent.thread(isDaemon = true) { runCatching { while (true) stranger.accept().use { it.getOutputStream().write("SSH-2.0-nas\r\n".encodeToByteArray()) } } }
+        val demo = DemoMac()
+        val session = connect(demo, addresses = listOf(Address("100.64.0.7", 5900), Address("192.168.1.9", 5900))) { endpoint ->
+            if (endpoint.host == "100.64.0.7") demo.connector.connect(endpoint) else Connector.direct.connect(Endpoint("127.0.0.1", stranger.localPort.toUShort()))
+        }
+        until("the picture") { session.pictureCount > 5 }
+        assertTrue(notes.any { "found at its Local address" in it } && notes.any { "found at its Tailscale address" in it }, notes.joinToString("\n"))
     }
 
     @Test

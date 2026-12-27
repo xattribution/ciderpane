@@ -132,6 +132,8 @@ fun Field(
     hint: String = "",
     isPassword: Boolean = false,
     focus: FocusRequester? = null,
+    /** What follows the text inside the field. */
+    end: (@Composable () -> Unit)? = null,
     onEnter: () -> Unit = {},
 ) {
     val colors = LocalColors.current
@@ -154,14 +156,17 @@ fun Field(
             keyboardActions = KeyboardActions(),
             interactionSource = source,
             decorationBox = { inner ->
-                Box(
+                Row(
                     Modifier.height(38.dp).clip(RoundedCornerShape(Radius.control)).background(colors.fill)
                         .then(if (isFocused) Modifier.border(2.dp, colors.ink, RoundedCornerShape(Radius.control)) else Modifier)
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .padding(start = 12.dp, end = if (end == null) 12.dp else 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (value.isEmpty() && hint.isNotEmpty()) Text(hint, color = colors.ink2)
-                    inner()
+                    Box(Modifier.weight(1f)) {
+                        if (value.isEmpty() && hint.isNotEmpty()) Text(hint, color = colors.ink2)
+                        inner()
+                    }
+                    end?.invoke()
                 }
             },
         )

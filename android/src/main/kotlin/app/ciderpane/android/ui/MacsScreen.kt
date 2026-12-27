@@ -30,6 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -43,8 +44,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
@@ -66,20 +69,22 @@ import app.ciderpane.android.FoundMac
 import app.ciderpane.android.PhoneModel
 import app.ciderpane.android.findMacs
 import app.ciderpane.core.Icon
-import app.ciderpane.core.Mac
+import app.ciderpane.core.Device
+import app.ciderpane.core.Kind
+import app.ciderpane.link.Address
 
 private sealed interface Page {
     data object Add : Page
 
-    data class Edit(val mac: Mac, val onlyPassword: Boolean) : Page
+    data class Edit(val mac: Device, val onlyPassword: Boolean) : Page
 }
 
 @Composable
 fun MacsScreen(model: PhoneModel) {
-    val macs by model.book.macs.collectAsState()
+    val macs by model.book.devices.collectAsState()
     var page by remember { mutableStateOf<Page?>(null) }
     val display = rememberPhoneDisplay()
-    fun open(mac: Mac, password: String) = model.open(mac, password, display)
+    fun open(mac: Device, password: String) = model.open(mac, password, display)
 
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
@@ -100,7 +105,7 @@ fun MacsScreen(model: PhoneModel) {
 }
 
 @Composable
-private fun MacList(macs: List<Mac>, model: PhoneModel, onAdd: () -> Unit, onEdit: (Mac) -> Unit, onOpen: (Mac) -> Unit) {
+private fun MacList(macs: List<Device>, model: PhoneModel, onAdd: () -> Unit, onEdit: (Device) -> Unit, onOpen: (Device) -> Unit) {
     LazyVerticalGrid(
         GridCells.Adaptive(320.dp), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -144,21 +149,23 @@ private fun MacList(macs: List<Mac>, model: PhoneModel, onAdd: () -> Unit, onEdi
 }
 
 @Composable
-private fun MacForm(page: Page, model: PhoneModel, onBack: (() -> Unit)?, onConnect: (Mac, String) -> Unit) {
+private fun MacForm(page: Page, model: PhoneModel, onBack: (() -> Unit)?, onConnect: (Device, String) -> Unit) {
     val editing = (page as? Page.Edit)?.mac
     val savedPassword = remember(editing) { editing?.let(model.book::password) }
     var name by rememberSaveable { mutableStateOf(editing?.name.orEmpty()) }
-    var host by rememberSaveable { mutableStateOf(editing?.address.orEmpty()) }
+    val hosts = rememberSaveable(saver = listSaver({ it.toList() }, { it.toMutableStateList() })) {
+        (editing?.addresses?.map { it.text(Kind.Mac.usualPort) } ?: listOf("")).toMutableStateList()
+    }
     var username by rememberSaveable { mutableStateOf(editing?.username.orEmpty()) }
     var password by remember { mutableStateOf(savedPassword.orEmpty()) }
     var remembers by rememberSaveable { mutableStateOf(editing == null || savedPassword != null) }
     val context = LocalContext.current
     val found by produceState(emptyList<FoundMac>()) { if (editing == null) findMacs(context).collect { value = it } }
-    val isComplete = host.isNotBlank() && username.isNotBlank() && password.isNotEmpty()
+    val isComplete = hosts.any(String::isNotBlank) && username.isNotBlank() && password.isNotEmpty()
 
     fun connect() {
         if (!isComplete) return
-        val mac = (editing ?: Mac(name = "", host = "", username = "")).filledIn(name, host, username)
+        val mac = (editing ?: Device(name = "", addresses = emptyList())).filledIn(name, hosts, username)
         model.book.save(mac, password.takeIf { remembers })
         onConnect(mac, password)
     }
@@ -172,11 +179,11 @@ private fun MacForm(page: Page, model: PhoneModel, onBack: (() -> Unit)?, onConn
             if (found.isNotEmpty()) {
                 Column(Modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface)) {
                     found.forEach { mac ->
-                        val isSelected = host == mac.host
+                        val isSelected = hosts.singleOrNull() == mac.host
                         val ink = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                         Row(
                             Modifier.fillMaxWidth().background(if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-                                .clickable(role = Role.RadioButton) { host = mac.host; name = mac.name }.padding(16.dp),
+                                .clickable(role = Role.RadioButton) { hosts.clear(); hosts += mac.host; name = mac.name }.padding(16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(mac.name, Modifier.weight(1f), color = ink, fontWeight = FontWeight.SemiBold)
@@ -186,7 +193,14 @@ private fun MacForm(page: Page, model: PhoneModel, onBack: (() -> Unit)?, onConn
                 }
             }
             if ((page as? Page.Edit)?.onlyPassword != true) {
-                Field("Address", host, { host = it; if (editing == null) name = "" }, KeyboardType.Uri)
+                hosts.forEachIndexed { index, host ->
+                    Field(
+                        if (index == 0) "Address" else "Address ${index + 1}", host, { hosts[index] = it; if (editing == null) name = "" }, KeyboardType.Uri,
+                        note = Address.parse(host, Kind.Mac.usualPort)?.reach?.name,
+                        onRemove = { hosts.removeAt(index); Unit }.takeIf { index > 0 },
+                    )
+                }
+                FilledTonalButton({ hosts += "" }, enabled = hosts.last().isNotBlank()) { Text("Add another address") }
                 if (editing != null) Field("Name", name, { name = it })
                 Field("User name on the Mac", username, { username = it }, contentType = ContentType.Username)
             }
@@ -211,10 +225,14 @@ fun Field(
     type: KeyboardType = KeyboardType.Text,
     contentType: ContentType? = null,
     onDone: (() -> Unit)? = null,
+    note: String? = null,
+    onRemove: (() -> Unit)? = null,
 ) = OutlinedTextField(
     value, onChange,
     Modifier.fillMaxWidth().semantics { if (contentType != null) this.contentType = contentType },
     label = { Text(label) },
+    suffix = note?.let { { Text(it) } },
+    trailingIcon = onRemove?.let { { IconButton(it) { IconImage(Icon.Close, Modifier.semantics { contentDescription = "Remove $label" }) } } },
     singleLine = true,
     shape = RoundedCornerShape(12.dp),
     visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,

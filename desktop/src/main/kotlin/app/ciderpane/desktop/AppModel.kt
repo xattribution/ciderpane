@@ -6,8 +6,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import app.ciderpane.core.DisplayRequest
-import app.ciderpane.core.Mac
-import app.ciderpane.core.MacBook
+import app.ciderpane.core.Device
+import app.ciderpane.core.DeviceBook
 import app.ciderpane.core.SecretBox
 import app.ciderpane.desktop.windows.ClipboardBridge
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.Connector
@@ -65,7 +65,7 @@ class AppModel(
     private val clipboard: (log: (String) -> Unit) -> ClipboardBridge = { ClipboardBridge(log = it) },
     private val takesKeyboard: Boolean = true,
 ) {
-    val book = MacBook(File(folder, "macs.json"), secrets)
+    val book = DeviceBook(File(folder, "macs.json"), secrets)
     val settings = Settings(File(folder, "settings.properties"))
     val pictures = LastPictures(folder, secrets)
     private val log = SessionLog(File(folder, "session.log"))
@@ -74,7 +74,7 @@ class AppModel(
     var session by mutableStateOf<MacSession?>(null)
         private set
 
-    fun open(mac: Mac, password: String, display: DisplayRequest) {
+    fun open(mac: Device, password: String, display: DisplayRequest) {
         session?.close()
         session = MacSession(mac, password, display, settings, pictures, connector, clipboard(log::write), takesKeyboard, log::write) { book.markProved(mac.id) }
     }
@@ -82,7 +82,7 @@ class AppModel(
     /** Opens the same Mac again, with a new [password] if the old one was wrong. */
     fun retry(password: String?, display: DisplayRequest) {
         val old = session ?: return
-        val mac = book.macs.value.find { it.id == old.mac.id } ?: old.mac
+        val mac = book.devices.value.find { it.id == old.mac.id } ?: old.mac
         if (password != null && mac.sealedPassword != null) book.save(mac, password)
         open(mac, password ?: old.password, display)
     }

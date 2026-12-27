@@ -13,8 +13,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.LinkState
-import app.ciderpane.core.Mac
-import app.ciderpane.core.MacBook
+import app.ciderpane.core.Device
+import app.ciderpane.core.DeviceBook
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.Connector
 import java.io.File
 
@@ -30,7 +30,7 @@ class PhoneModel(private val app: CiderpaneApp) {
     private val folder = File(app.filesDir, "macs")
     private val settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val clipboard = PhoneClipboard(app, ::log)
-    val book = MacBook(File(folder, "macs.json"), KeystoreSecrets)
+    val book = DeviceBook(File(folder, "macs.json"), KeystoreSecrets)
 
     var session by mutableStateOf<PhoneSession?>(null)
         private set
@@ -59,7 +59,7 @@ class PhoneModel(private val app: CiderpaneApp) {
     private var display = DisplayRequest(1280, 800, 2)
     private var leftAt = 0L
 
-    fun open(mac: Mac, password: String, display: DisplayRequest) {
+    fun open(mac: Device, password: String, display: DisplayRequest) {
         leave()
         this.display = display
         clipboard.look()
@@ -68,7 +68,7 @@ class PhoneModel(private val app: CiderpaneApp) {
 
     fun retry(password: String?) {
         val old = session ?: return
-        val mac = book.macs.value.find { it.id == old.mac.id } ?: old.mac
+        val mac = book.devices.value.find { it.id == old.mac.id } ?: old.mac
         if (password != null && mac.sealedPassword != null) book.save(mac, password)
         open(mac, password ?: old.password, display)
     }
@@ -82,7 +82,7 @@ class PhoneModel(private val app: CiderpaneApp) {
         }
     }
 
-    fun remove(mac: Mac) {
+    fun remove(mac: Device) {
         book.remove(mac.id)
         picture(mac.id).delete()
     }

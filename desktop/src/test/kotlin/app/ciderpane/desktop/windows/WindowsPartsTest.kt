@@ -45,7 +45,7 @@ class WindowsPartsTest {
     fun `a Mac found both ways is shown once`() {
         val tailscale = listOf(FoundMac("mac-mini", "100.64.0.1", "192.168.1.9"), FoundMac("laptop", "100.64.0.2"))
         val nearby = listOf(FoundMac("Ada's Mac mini", "Adas-Mac-mini.local", "192.168.1.9"), FoundMac("Studio", "Studio.local", "192.168.1.8"))
-        assertEquals(listOf("Ada's Mac mini" to "100.64.0.1", "laptop" to "100.64.0.2", "Studio" to "Studio.local"), MacFinder.merge(tailscale, nearby).map { it.name to it.host })
+        assertEquals(listOf("Ada's Mac mini" to listOf("Adas-Mac-mini.local", "100.64.0.1"), "laptop" to listOf("100.64.0.2"), "Studio" to listOf("Studio.local")), MacFinder.merge(tailscale, nearby).map { it.name to it.hosts })
     }
 
     @Test

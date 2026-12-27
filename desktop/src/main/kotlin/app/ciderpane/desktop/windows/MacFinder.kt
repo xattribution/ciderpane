@@ -24,8 +24,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-/** [address] is where it is on this network, if that is known. */
-data class FoundMac(val name: String, val host: String, val address: String? = null)
+/** A Mac, and every host it answers at, nearest first. [address] is where it is on this network, if that is known. */
+data class FoundMac(val name: String, val hosts: List<String>, val address: String? = null) {
+    constructor(name: String, host: String, address: String? = null) : this(name, listOf(host), address)
+}
 
 /** Finds Macs that share their screen: on this network, and among the user's own Tailscale devices. */
 object MacFinder {
@@ -35,11 +37,11 @@ object MacFinder {
         merge(tailscale.await(), nearby.await())
     }
 
-    /** A Mac found both ways is one Mac: with its own name, and the Tailscale address, which also works away from home. */
+    /** A Mac found both ways is one Mac: with its own name and both addresses, as the Tailscale one also works away from home. */
     internal fun merge(tailscale: List<FoundMac>, nearby: List<FoundMac>): List<FoundMac> {
         fun FoundMac.key() = name.lowercase().filter(Char::isLetterOrDigit)
         fun same(a: FoundMac, b: FoundMac) = a.key() == b.key() || (a.address != null && a.address == b.address)
-        val named = tailscale.map { mac -> nearby.find { same(it, mac) }?.let { mac.copy(name = it.name) } ?: mac }
+        val named = tailscale.map { mac -> nearby.find { same(it, mac) }?.let { mac.copy(name = it.name, hosts = it.hosts + mac.hosts) } ?: mac }
         return named + nearby.filter { mac -> tailscale.none { same(it, mac) } }
     }
 
@@ -104,7 +106,7 @@ object MacFinder {
         } finally {
             api.DnsServiceBrowseCancel(cancel)
         }
-        found.values.map { mac -> async { mac.copy(address = runCatching { runInterruptible { Inet4Address.getByName(mac.host).hostAddress } }.getOrNull()) } }.awaitAll()
+        found.values.map { mac -> async { mac.copy(address = runCatching { runInterruptible { Inet4Address.getByName(mac.hosts.first()).hostAddress } }.getOrNull()) } }.awaitAll()
     }
 
     /** Walks a list of DNS_RECORDW: next, name, type, length, flags, lifetime, reserved, then the data. */

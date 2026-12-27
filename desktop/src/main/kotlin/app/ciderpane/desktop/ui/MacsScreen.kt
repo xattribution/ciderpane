@@ -31,6 +31,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +49,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
-import app.ciderpane.core.Mac
+import app.ciderpane.core.Device
+import app.ciderpane.core.Kind
+import app.ciderpane.link.Address
 import app.ciderpane.core.Icon
 import app.ciderpane.desktop.AppModel
 import app.ciderpane.desktop.windows.FoundMac
@@ -56,17 +60,17 @@ import app.ciderpane.desktop.windows.MacFinder
 private sealed interface Form {
     data object Add : Form
 
-    data class Edit(val mac: Mac) : Form
+    data class Edit(val mac: Device) : Form
 
-    data class Password(val mac: Mac) : Form
+    data class Password(val mac: Device) : Form
 }
 
 /** Every saved Mac as the screen it last showed. With none saved, the form to add one. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MacsScreen(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find, onConnect: (Mac, String) -> Unit) {
+fun MacsScreen(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find, onConnect: (Device, String) -> Unit) {
     val colors = LocalColors.current
-    val macs by model.book.macs.collectAsState()
+    val macs by model.book.devices.collectAsState()
     var form by remember { mutableStateOf<Form?>(null) }
 
     Box(Modifier.fillMaxSize().background(colors.page).onPreviewKeyEvent { event ->
@@ -103,7 +107,7 @@ fun MacsScreen(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::
 }
 
 @Composable
-private fun MacTile(mac: Mac, model: AppModel, modifier: Modifier, onOpen: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit) {
+private fun MacTile(mac: Device, model: AppModel, modifier: Modifier, onOpen: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit) {
     val colors = LocalColors.current
     val source = remember { MutableInteractionSource() }
     val isHovered by source.collectIsHoveredAsState()
@@ -155,24 +159,30 @@ private fun MacForm(
     find: suspend () -> List<FoundMac>,
     canCancel: Boolean,
     onCancel: () -> Unit,
-    onConnect: (Mac, String) -> Unit,
+    onConnect: (Device, String) -> Unit,
 ) {
     val colors = LocalColors.current
     val editing = (form as? Form.Edit)?.mac ?: (form as? Form.Password)?.mac
     val savedPassword = remember(editing) { editing?.let(model.book::password) }
     val onlyPassword = form is Form.Password
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }
-    var host by remember { mutableStateOf(editing?.address.orEmpty()) }
+    val hosts = remember { (editing?.addresses?.map { it.text(Kind.Mac.usualPort) } ?: listOf("")).toMutableStateList() }
     var username by remember { mutableStateOf(editing?.username.orEmpty()) }
     var password by remember { mutableStateOf(savedPassword.orEmpty()) }
     var remembers by remember { mutableStateOf(editing == null || savedPassword != null) }
     val found by produceState<List<FoundMac>?>(null, form) { value = if (form is Form.Add) find() else emptyList() }
     val first = remember { FocusRequester() }
-    val isComplete = host.isNotBlank() && username.isNotBlank() && password.isNotEmpty()
+    val isComplete = hosts.any(String::isNotBlank) && username.isNotBlank() && password.isNotEmpty()
+
+    fun choose(mac: FoundMac) {
+        hosts.clear()
+        hosts += mac.hosts
+        name = mac.name
+    }
 
     fun connect() {
         if (!isComplete) return
-        val mac = (editing ?: Mac(name = "", host = "", username = "")).filledIn(name, host, username)
+        val mac = (editing ?: Device(name = "", addresses = emptyList())).filledIn(name, hosts, username)
         model.book.save(mac, password.takeIf { remembers })
         onConnect(mac, password)
     }
@@ -186,15 +196,12 @@ private fun MacForm(
             if (form is Form.Add && !found.isNullOrEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     found!!.forEach { mac ->
-                        FoundRow(mac, isSelected = host == mac.host) {
-                            host = mac.host
-                            name = mac.name
-                        }
+                        FoundRow(mac, isSelected = hosts.toList() == mac.hosts) { choose(mac) }
                     }
                 }
             }
             if (!onlyPassword) {
-                Field("Address", host, { host = it; if (editing == null) name = "" }, hint = "Name or IP address", focus = first, onEnter = ::connect)
+                Addresses(hosts, first, onChange = { if (editing == null) name = "" }, onEnter = ::connect)
                 if (editing != null) Field("Name", name, { name = it }, onEnter = ::connect)
                 Field("User name on the Mac", username, { username = it }, onEnter = ::connect)
             }
@@ -211,10 +218,7 @@ private fun MacForm(
     // With a single Mac around, that is the one.
     LaunchedEffect(found) {
         val only = found?.singleOrNull() ?: return@LaunchedEffect
-        if (host.isEmpty()) {
-            host = only.host
-            name = only.name
-        }
+        if (hosts.all(String::isEmpty)) choose(only)
     }
 }
 
@@ -231,6 +235,27 @@ private fun FoundRow(mac: FoundMac, isSelected: Boolean, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(mac.name, Type.strong, if (isSelected) colors.onAccent else colors.ink, Modifier.weight(1f), maxLines = 1)
-        Text(mac.host, color = if (isSelected) colors.onAccent else colors.ink2, maxLines = 1)
+        Text(mac.hosts.joinToString(", "), color = if (isSelected) colors.onAccent else colors.ink2, maxLines = 1)
+    }
+}
+
+/** Every address of one device, each with how near it is. */
+@Composable
+private fun Addresses(hosts: SnapshotStateList<String>, first: FocusRequester, onChange: () -> Unit, onEnter: () -> Unit) {
+    val colors = LocalColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        hosts.forEachIndexed { index, host ->
+            val reach = Address.parse(host, Kind.Mac.usualPort)?.reach
+            Field(
+                if (index == 0) "Address" else "Address ${index + 1}", host,
+                { hosts[index] = it; onChange() },
+                hint = "Name or IP address", focus = first.takeIf { index == 0 }, onEnter = onEnter,
+                end = {
+                    if (reach != null) Text(reach.name, Type.small, colors.ink2, Modifier.padding(end = if (index == 0) 9.dp else 4.dp))
+                    if (index > 0) IconButton(Icon.Close, "Remove this address", { hosts.removeAt(index) })
+                },
+            )
+        }
+        Button("Add another address", { hosts += "" }, isEnabled = hosts.last().isNotBlank())
     }
 }

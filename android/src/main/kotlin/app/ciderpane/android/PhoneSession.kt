@@ -14,7 +14,7 @@ import app.ciderpane.android.media.SoundPlayer
 import app.ciderpane.core.DecoderEvents
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.LinkState
-import app.ciderpane.core.Mac
+import app.ciderpane.core.Device
 import app.ciderpane.core.MacLink
 import app.ciderpane.core.PictureDecoder
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession
@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 
 /** One Mac on this phone's screen. */
 class PhoneSession(
-    val mac: Mac,
+    val mac: Device,
     val password: String,
     display: DisplayRequest,
     isMuted: Boolean,

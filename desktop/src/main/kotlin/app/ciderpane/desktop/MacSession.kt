@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.setValue
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.LinkState
-import app.ciderpane.core.Mac
+import app.ciderpane.core.Device
 import app.ciderpane.core.MacLink
 import app.ciderpane.desktop.media.HevcDecoder
 import app.ciderpane.desktop.media.VideoSurface
@@ -29,7 +29,7 @@ import org.jetbrains.skia.Surface
 
 /** One Mac on this PC's screen: its picture, sound, keyboard and clipboard. */
 class MacSession(
-    val mac: Mac,
+    val mac: Device,
     val password: String,
     display: DisplayRequest,
     private val settings: Settings,
