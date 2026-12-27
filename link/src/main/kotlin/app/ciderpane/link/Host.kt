@@ -182,9 +182,15 @@ class Host(
 
     /** Sends files to the device that sees this screen now. See [FileMover.send]. */
     fun send(files: List<FileToSend>, use: Message.Files.Use, progress: (Long) -> Unit = {}) {
-        val visit = synchronized(turn) { showing } ?: throw FilesFailed("No device is viewing this one now.")
+        val visit = synchronized(turn) { showing } ?: throw FilesFailed(NO_VIEWER)
         if ("files" !in visit.abilities) throw FilesFailed("Update Ciderpane on ${visit.name} to send files to it.")
         visit.files.send(files, use, progress)
+    }
+
+    /** Puts [text] on the clipboard of the device that sees this screen now. */
+    fun copy(text: String) {
+        val visit = synchronized(turn) { showing } ?: throw FilesFailed(NO_VIEWER)
+        visit.connection.send(Message.Clipboard(text))
     }
 
     override fun close() {
@@ -359,6 +365,7 @@ class Host(
 
     private companion object {
         const val MOST_VISITORS = 8
+        const val NO_VIEWER = "Open this phone in Ciderpane on the computer first, then send."
         const val PAIRING_MS = 120_000
         const val BETWEEN_REQUESTS_NS = 1_000_000_000L
     }

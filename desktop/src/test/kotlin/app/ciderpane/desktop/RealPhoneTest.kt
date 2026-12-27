@@ -68,7 +68,7 @@ class RealPhoneTest {
 
     private fun open() {
         val phone = Device(kind = Kind.Phone, name = "Fold", addresses = listOf(Address("127.0.0.1", PORT)), key = phoneKey())
-        session = PhoneSession(phone, identity, Settings(File(folder, "s")), LastPictures(folder, Plain), ClipboardBridge(board, { copies }, log::add), false, { emptyList() }, {}, { log += "${System.currentTimeMillis() % 100000} $it" })
+        session = PhoneSession(phone, identity, Settings(File(folder, "s"), File(folder, "Downloads")), LastPictures(folder, Plain), ClipboardBridge(board, { copies }, log::add), false, { emptyList() }, {}, { log += "${System.currentTimeMillis() % 100000} $it" })
         until("the picture", 20_000) { session.state.value is LinkState.Live }
     }
 
@@ -177,6 +177,49 @@ class RealPhoneTest {
         until("the open shape", 15_000) { session.surface.size == first }
         shell("cmd device_state state reset")
         assertEquals(first, session.surface.size)
+    }
+
+    @Test
+    fun `files and pictures go both ways`() {
+        shell("rm -rf /sdcard/Download/cider*; content delete --uri content://media/external/downloads --where _display_name\\ like\\ \\'cider%\\' ")
+        fun file(name: String, size: Int) = File(folder, "from/$name").apply { parentFile.mkdirs() }.also { it.writeBytes(ByteArray(size) { at -> (at * 7).toByte() }) }
+        fun sum(path: String) = shell("md5sum '$path'").substringBefore(' ')
+        fun sum(file: File) = java.security.MessageDigest.getInstance("MD5").digest(file.readBytes()).joinToString("") { "%02x".format(it) }
+        fun said() = session.transfers.items.value.lastOrNull { !it.isMoving }?.text.orEmpty()
+
+        val large = file("cider é.bin", 30_000_000)
+        val inside = file("ciderbox/a/b.txt", 12)
+        val before = System.nanoTime()
+        session.drop(listOf(large, File(folder, "from/ciderbox")))
+        until("the drop", 30_000) { "are in Downloads on Fold" in said() }
+        println("30 MB in ${(System.nanoTime() - before) / 1_000_000} ms")
+        assertEquals(sum(large), sum("/sdcard/Download/cider é.bin"))
+        assertEquals(sum(inside), sum("/sdcard/Download/ciderbox/a/b.txt"))
+
+        tap(find("Search Settings"))
+        Thread.sleep(1500)
+        val picture = file("cider.png", 5000)
+        board.setContents(object : java.awt.datatransfer.Transferable {
+            override fun getTransferDataFlavors() = arrayOf(java.awt.datatransfer.DataFlavor.javaFileListFlavor)
+            override fun isDataFlavorSupported(flavor: java.awt.datatransfer.DataFlavor) = flavor in transferDataFlavors
+            override fun getTransferData(flavor: java.awt.datatransfer.DataFlavor) = listOf(picture)
+        }, null)
+        copies++
+        shell("logcat -c")
+        press(0xE0, 0x19) // Ctrl+V
+        until("the paste") { "cider.png" in said() }
+        assertEquals(sum(picture), sum("/sdcard/Download/cider.png"))
+
+        val row = shell("content query --uri content://media/external/downloads --projection _id --where _display_name=\\'cider.png\\' ")
+        val id = Regex("_id=(\\d+)").find(row)!!.groupValues[1]
+        shell("am start -a android.intent.action.SEND -t image/png --eu android.intent.extra.STREAM content://media/external/downloads/$id --grant-read-uri-permission -n app.ciderpane/app.ciderpane.android.share.SendActivity")
+        val here = File(folder, "Downloads/cider.png")
+        until("what the phone sent") { said() == "“cider.png” is in Downloads" }
+        assertEquals(sum(picture), sum(here))
+        assertEquals(listOf(here), board.getData(java.awt.datatransfer.DataFlavor.javaFileListFlavor))
+
+        shell("am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com/x -n app.ciderpane/app.ciderpane.android.share.SendActivity")
+        until("the link") { runCatching { board.getData(java.awt.datatransfer.DataFlavor.stringFlavor) }.getOrNull() == "https://example.com/x" }
     }
 
     /** The person says yes on both sides, and each knows the other from then on. */

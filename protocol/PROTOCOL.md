@@ -81,6 +81,9 @@ A paired viewer may ask again, as one that has forgotten the host would. The hos
 | 18 | notice | H | 64 Ki | JSON: `notice`, `detail` |
 | 19 | ping | both | 64 Ki | u8 0 = question, 1 = answer, u64 time in µs |
 | 20 | elements | | | Reserved: rectangles of buttons and fields |
+| 21 | files | both | 2 Mi | JSON: `id`, `use` (`save`, `paste`, `clipboard`), `files`, each with `name`, `size`, `type` (MIME), `modified` (ms since 1970) |
+| 22 | file-part | both | 64 Ki | u32 id, then bytes |
+| 23 | files-end | both | 64 Ki | JSON: `id`, `isSender` (whose `id` it is), `result` (`done`, `stopped`, `failed`), `detail` |
 
 **Pictures.** No B-frames. Every keyframe has its parameter sets in front. A fold, a turn or another size starts a stream with a higher number. The first picture of a stream is a keyframe. When the network falls behind, the host drops what waits and goes on from a new keyframe.
 
@@ -92,9 +95,16 @@ A paired viewer may ask again, as one that has forgotten the host would. The hos
 
 **Actions.** `back`, `home`, `recents`, `notifications`, `power`, `screen-off`, `screen-on`, `rotate`, `volume-up`, `volume-down`. `screen-off` darkens the host's own screen and goes on showing it.
 
-**Abilities.** In the host's `hello`: `touch`, `scroll`, `key`, `text`, `clipboard`, `sound`, and each action it takes. A viewer offers nothing else.
+**Abilities.** In the host's `hello`: `touch`, `scroll`, `key`, `text`, `clipboard`, `sound`, `files`, and each action it takes. In the viewer's: `files`.
 
 **Clipboard.** Sent when it changes. Never send back what just came from the other side.
+
+**Files.** Either side sends `files`, then the bytes of all of them one after the other in `file-part`, cut anywhere, and waits. The receiver answers `files-end` once everything is saved, or as soon as it can't be. `id` counts up on each side. One set at a time each way.
+
+- `save` is for the folder for downloads. `paste` too, and the files are also put on the clipboard. `clipboard` is only for the clipboard, such as a copied picture.
+- `name` may have folders in front, with `/`. A name with an empty part, `.`, `..`, `\\` or a control character ends the connection.
+- To stop, the sender sends `files-end`, and the receiver leaves nothing half done behind. When the receiver wants to stop, it sends one, and the sender answers with its own.
+- Parts go out between pictures, never in front of them.
 
 **Notices.** `taken-over` (`detail`: by whom), `stopped`, `removed`, `cannot-share` (`detail`: why) end the connection. A viewer shows others as they are, and goes on.
 

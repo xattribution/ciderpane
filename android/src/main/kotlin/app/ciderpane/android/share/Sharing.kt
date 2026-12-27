@@ -238,11 +238,13 @@ class Sharing(private val app: CiderpaneApp) {
         override fun hello() = Message.Hello(
             name = name(), kind = "phone",
             abilities = listOf(
-                "touch", "scroll", "key", "text", "clipboard", "sound", Message.Action.BACK, Message.Action.HOME, Message.Action.RECENTS, Message.Action.NOTIFICATIONS,
+                "touch", "scroll", "key", "text", "clipboard", "sound", "files", Message.Action.BACK, Message.Action.HOME, Message.Action.RECENTS, Message.Action.NOTIFICATIONS,
                 Message.Action.POWER, Message.Action.SCREEN_OFF, Message.Action.SCREEN_ON, Message.Action.ROTATE, Message.Action.VOLUME_UP, Message.Action.VOLUME_DOWN,
             ),
             addresses = addresses(),
         )
+
+        override fun receive(files: Message.Files) = PhoneFiles(app).receive(files)
 
         override fun displays(): List<Message.Display> {
             val metrics = app.resources.displayMetrics
