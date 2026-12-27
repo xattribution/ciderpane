@@ -1,0 +1,105 @@
+package app.ciderpane.link
+
+import java.io.Closeable
+import java.net.Socket
+import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
+
+/** The viewing end of the link, connected and past its first message. */
+class Viewer private constructor(private val connection: Connection, private val own: String, val address: Address, val host: Message.Hello) : Closeable {
+    /** Who the other device is. */
+    val hostKey: String get() = connection.peer
+
+    fun send(message: Message) = connection.send(message)
+
+    /** The next message. Blocks, and throws when the connection is lost. */
+    fun receive(): Message {
+        while (true) {
+            val message = connection.receive()
+            if (message is Message.Ping) {
+                if (!message.isAnswer) connection.send(message.copy(isAnswer = true))
+                continue
+            }
+            return message
+        }
+    }
+
+    /**
+     * Asks to be let in. [show] gets the digits, which the person compares with those on the other device and accepts there.
+     * Returns the other device's key, to keep only once the person has said here too that the digits are the same.
+     */
+    suspend fun pair(show: (String) -> Unit): String = blocking(this) {
+        val number = Pairing.number()
+        var theirs: ByteArray? = null
+        var isAllowed = false
+        connection.setPatience(PAIRING_MS)
+        connection.send(Message.Pair(Message.Pair.Step.Ask, Pairing.commitment(number).toHex()))
+        while (!isAllowed) {
+            val answer = receive() as? Message.Pair ?: continue
+            when (answer.step) {
+                Message.Pair.Step.Number -> {
+                    val given = runCatching { answer.number!!.fromHex() }.getOrNull()
+                    if (theirs != null || given?.size != 32) throw PairingFailed(PairingFailed.Why.Tampered)
+                    theirs = given
+                    connection.send(Message.Pair(Message.Pair.Step.Reveal, number.toHex()))
+                    show(Pairing.digits(viewer = own, host = hostKey, viewerNumber = number, hostNumber = given))
+                }
+                Message.Pair.Step.Allowed -> {
+                    if (theirs == null) throw PairingFailed(PairingFailed.Why.Tampered)
+                    isAllowed = true
+                }
+                Message.Pair.Step.Declined -> throw PairingFailed(PairingFailed.Why.Declined)
+                Message.Pair.Step.Closed -> throw PairingFailed(PairingFailed.Why.NotOpen)
+                Message.Pair.Step.Busy -> throw PairingFailed(PairingFailed.Why.Busy)
+                Message.Pair.Step.Ask, Message.Pair.Step.Reveal -> throw PairingFailed(PairingFailed.Why.Tampered)
+            }
+        }
+        hostKey
+    }
+
+    override fun close() = connection.end(Message.Close)
+
+    companion object {
+        private const val PAIRING_MS = 120_000
+
+        /** Connects to the first of [addresses] where the device with this [key] answers. Without a [key], any device does. */
+        suspend fun connect(addresses: List<Address>, identity: Identity, me: Message.Hello, key: String?): Viewer = firstToAnswer(
+            addresses.nearestFirst(),
+            isTelling = { it is WrongDevice },
+            discard = { it.connection.close() },
+        ) { address ->
+            val socket = Socket()
+            blocking(socket) {
+                val connection = Connection.open(address, identity, key, socket)
+                try {
+                    connection.send(me)
+                    val hello = connection.receive() as? Message.Hello ?: throw BadMessage("no hello")
+                    connection.setPatience(SILENCE_MS)
+                    Viewer(connection, identity.id, address, hello)
+                } catch (failure: Throwable) {
+                    connection.close()
+                    throw failure
+                }
+            }
+        }
+    }
+}
+
+/** Both ends say something at least every [PING_MS], so this much silence means that the other end is gone. */
+internal const val SILENCE_MS = 10_000
+internal const val PING_MS = 2_000L
+
+/** Runs [block], which blocks, on a thread of its own. Cancelling closes [what], which ends it. */
+internal suspend fun <T> blocking(what: Closeable, block: () -> T): T = suspendCancellableCoroutine { waiting ->
+    waiting.invokeOnCancellation { runCatching { what.close() } }
+    thread(name = "link connect", isDaemon = true) {
+        val result = runCatching(block)
+        if (waiting.isActive) {
+            result.onSuccess(waiting::resume).onFailure(waiting::resumeWithException)
+        } else {
+            runCatching { what.close() }
+        }
+    }
+}

@@ -1,0 +1,296 @@
+{
+  "good": [
+    {
+      "name": "hello",
+      "kind": 1,
+      "hex": "a4000000017b2276657273696f6e223a312c226e616d65223a22416461e280997320466f6c64222c226b696e64223a2270686f6e65222c226162696c6974696573223a5b22746f756368222c226b6579225d2c227472616e73706f727473223a5b22746370225d2c22616464726573736573223a5b7b22686f7374223a223139322e3136382e312e3230222c22706f7274223a34373636357d5d2c22706169726564223a747275657d",
+      "fields": {
+        "version": 1,
+        "name": "Ada’s Fold",
+        "kind": "phone",
+        "abilities": [
+          "touch",
+          "key"
+        ],
+        "transports": [
+          "tcp"
+        ],
+        "addresses": [
+          {
+            "host": "192.168.1.20",
+            "port": 47665
+          }
+        ],
+        "paired": true
+      }
+    },
+    {
+      "name": "hello-from-later",
+      "kind": 1,
+      "hex": "40000000017b2276657273696f6e223a322c226e616d65223a22506164222c226b696e64223a227461626c6574222c22736f6d657468696e67223a7b226e6577223a317d7d",
+      "fields": {
+        "version": 2,
+        "name": "Pad",
+        "kind": "tablet",
+        "something": {
+          "new": 1
+        }
+      }
+    },
+    {
+      "name": "pair-ask",
+      "kind": 2,
+      "hex": "5a000000027b2273746570223a2261736b222c226e756d626572223a2261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162227d",
+      "fields": {
+        "step": "ask",
+        "number": "abababababababababababababababababababababababababababababababab"
+      }
+    },
+    {
+      "name": "pair-allowed",
+      "kind": 2,
+      "hex": "12000000027b2273746570223a22616c6c6f776564227d",
+      "fields": {
+        "step": "allowed"
+      }
+    },
+    {
+      "name": "displays",
+      "kind": 3,
+      "hex": "5f000000037b22646973706c617973223a5b7b226964223a302c226e616d65223a22496e6e6572222c227769647468223a323037362c22686569676874223a323135322c2264656e73697479223a3339302c227669727475616c223a66616c73657d5d7d",
+      "fields": {
+        "displays": [
+          {
+            "id": 0,
+            "name": "Inner",
+            "width": 2076,
+            "height": 2152,
+            "density": 390,
+            "virtual": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "open",
+      "kind": 4,
+      "hex": "4b000000047b22646973706c6179223a302c2273697a65223a313932302c22636f64656373223a5b2268323635225d2c22667073223a36302c226d627073223a32302c22736f756e64223a747275657d",
+      "fields": {
+        "display": 0,
+        "size": 1920,
+        "codecs": [
+          "h265"
+        ],
+        "fps": 60,
+        "mbps": 20,
+        "sound": true
+      }
+    },
+    {
+      "name": "close",
+      "kind": 5,
+      "hex": "0000000005",
+      "fields": {}
+    },
+    {
+      "name": "stream",
+      "kind": 6,
+      "hex": "36000000067b226e756d626572223a332c22636f646563223a2268323635222c227769647468223a313038302c22686569676874223a323336347d",
+      "fields": {
+        "number": 3,
+        "codec": "h265",
+        "width": 1080,
+        "height": 2364
+      }
+    },
+    {
+      "name": "picture",
+      "kind": 7,
+      "hex": "19000000070300000029000000141a99be1c000000010000000140010c01",
+      "fields": {
+        "stream": 3,
+        "sequence": 41,
+        "timeUs": 123456789012,
+        "keyframe": true,
+        "data": "0000000140010c01"
+      }
+    },
+    {
+      "name": "keyframe",
+      "kind": 8,
+      "hex": "0000000008",
+      "fields": {}
+    },
+    {
+      "name": "sound",
+      "kind": 9,
+      "hex": "0b00000009204e000000000000fcfffe",
+      "fields": {
+        "timeUs": 20000,
+        "data": "fcfffe"
+      }
+    },
+    {
+      "name": "touch-down",
+      "kind": 10,
+      "hex": "120000000a0300000000000000003f0000803e0000803f",
+      "fields": {
+        "stream": 3,
+        "finger": 0,
+        "phase": "down",
+        "x": 0.5,
+        "y": 0.25,
+        "pressure": 1.0
+      }
+    },
+    {
+      "name": "touch-move",
+      "kind": 10,
+      "hex": "120000000a0300000001010000003f0000803e0000803f",
+      "fields": {
+        "stream": 3,
+        "finger": 1,
+        "phase": "move",
+        "x": 0.5,
+        "y": 0.25,
+        "pressure": 1.0
+      }
+    },
+    {
+      "name": "touch-up",
+      "kind": 10,
+      "hex": "120000000a0300000002020000003f0000803e0000803f",
+      "fields": {
+        "stream": 3,
+        "finger": 2,
+        "phase": "up",
+        "x": 0.5,
+        "y": 0.25,
+        "pressure": 1.0
+      }
+    },
+    {
+      "name": "touch-cancel",
+      "kind": 10,
+      "hex": "120000000a0300000003030000003f0000803e0000803f",
+      "fields": {
+        "stream": 3,
+        "finger": 3,
+        "phase": "cancel",
+        "x": 0.5,
+        "y": 0.25,
+        "pressure": 1.0
+      }
+    },
+    {
+      "name": "scroll",
+      "kind": 12,
+      "hex": "140000000c030000000000003f0000403f000080be0000c03f",
+      "fields": {
+        "stream": 3,
+        "x": 0.5,
+        "y": 0.75,
+        "dx": -0.25,
+        "dy": 1.5
+      }
+    },
+    {
+      "name": "key-down",
+      "kind": 13,
+      "hex": "040000000d04000102",
+      "fields": {
+        "usage": 4,
+        "down": true,
+        "modifiers": 2
+      }
+    },
+    {
+      "name": "key-up",
+      "kind": 13,
+      "hex": "040000000de1000000",
+      "fields": {
+        "usage": 225,
+        "down": false,
+        "modifiers": 0
+      }
+    },
+    {
+      "name": "text",
+      "kind": 14,
+      "hex": "0b0000000e6e61c3af766520f09f8d8e",
+      "fields": {
+        "text": "naïve 🍎"
+      }
+    },
+    {
+      "name": "action",
+      "kind": 15,
+      "hex": "110000000f7b22616374696f6e223a226261636b227d",
+      "fields": {
+        "action": "back"
+      }
+    },
+    {
+      "name": "clipboard",
+      "kind": 17,
+      "hex": "0b00000011636f706965640a74657874",
+      "fields": {
+        "text": "copied\ntext"
+      }
+    },
+    {
+      "name": "notice",
+      "kind": 18,
+      "hex": "2a000000127b226e6f74696365223a2274616b656e2d6f766572222c2264657461696c223a224465736b205043227d",
+      "fields": {
+        "notice": "taken-over",
+        "detail": "Desk PC"
+      }
+    },
+    {
+      "name": "ping",
+      "kind": 19,
+      "hex": "0900000013010500000000000000",
+      "fields": {
+        "answer": true,
+        "time": 5
+      }
+    }
+  ],
+  "skipped": [
+    {
+      "name": "unknown-kind",
+      "hex": "0300000063616263"
+    }
+  ],
+  "bad": [
+    {
+      "name": "picture-too-long",
+      "hex": "0100000107"
+    },
+    {
+      "name": "touch-too-short",
+      "hex": "090000000a000000000000000000"
+    },
+    {
+      "name": "touch-finger-10",
+      "hex": "120000000a010000000a0000000000000000000000803f"
+    },
+    {
+      "name": "touch-not-a-number",
+      "hex": "120000000a0100000000000000c07f000000000000803f"
+    },
+    {
+      "name": "close-with-a-body",
+      "hex": "010000000578"
+    },
+    {
+      "name": "hello-not-json",
+      "hex": "01000000017b"
+    },
+    {
+      "name": "stream-without-size",
+      "hex": "30000000067b226e756d626572223a312c22636f646563223a2268323635222c227769647468223a302c22686569676874223a357d"
+    }
+  ]
+}

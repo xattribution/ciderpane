@@ -1,0 +1,263 @@
+package app.ciderpane.link
+
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+
+class LinkTest {
+    private class FakeStage : Stage {
+        val got = LinkedBlockingQueue<Any>()
+
+        @Volatile
+        var outlet: Outlet? = null
+        var problem: String? = null
+
+        override fun hello() = Message.Hello(name = "Fold", kind = "phone", abilities = listOf("touch"), addresses = listOf(Address("100.64.0.9", 47665)))
+        override fun displays() = listOf(Message.Display(0, "Inner", 2076, 2152))
+        override fun open(request: Message.Open, outlet: Outlet): Screen {
+            problem?.let { throw IllegalStateException(it) }
+            got += request
+            this.outlet = outlet
+            outlet.stream("h265", 1080, 2364)
+            outlet.picture(1, true, ByteArray(10))
+            return object : Screen {
+                override fun touch(touch: Message.Touch) { got += touch }
+                override fun scroll(scroll: Message.Scroll) { got += scroll }
+                override fun key(key: Message.Key) { got += key }
+                override fun text(text: String) { got += text }
+                override fun action(action: String) { got += action }
+                override fun clipboard(text: String) { got += text }
+                override fun keyframe() { got += "keyframe" }
+                override fun fallingBehind() { got += "behind" }
+                override fun close() { got += "closed" }
+            }
+        }
+
+        fun next(): Any? = got.poll(3, TimeUnit.SECONDS)
+    }
+
+    private val folder: File = Files.createTempDirectory("link").toFile()
+    private val stage = FakeStage()
+    private val guests = GuestBook(File(folder, "guests.json"))
+    private val phone = Identity.create()
+    private val notes = CopyOnWriteArrayList<String>()
+    private val host = Host(phone, 0, guests, stage) { notes += it }.also { it.start() }
+    private val pc = Identity.create()
+    private val me = Message.Hello(name = "Desk PC", kind = "pc")
+    private val here get() = listOf(Address("127.0.0.1", host.boundPort))
+
+    @AfterTest
+    fun close() {
+        host.close()
+        folder.deleteRecursively()
+    }
+
+    private fun connect(who: Identity = pc, key: String? = phone.id, at: List<Address> = here, name: String = "Desk PC") =
+        runBlocking { withTimeout(8000) { Viewer.connect(at, who, me.copy(name = name), key) } }
+
+    private fun paired(who: Identity = pc, name: String = "Desk PC"): Viewer {
+        guests.add(Guest(who.id, name))
+        return connect(who, name = name)
+    }
+
+    private inline fun <reified T : Message> Viewer.next(): T {
+        while (true) (receive() as? T)?.let { return it }
+    }
+
+    @Test
+    fun `two devices pair with the same digits on both, and then know each other`() = runBlocking {
+        host.takesRequests = true
+        val stranger = connect(key = null)
+        assertEquals(false, stranger.host.paired)
+        assertEquals(emptyList(), stranger.host.addresses, "a stranger learns nothing about where the phone can be found")
+        val shown = LinkedBlockingQueue<String>()
+        val key = async { stranger.pair { shown += it } }
+        kotlinx.coroutines.delay(1)
+        val digits = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { shown.poll(3, TimeUnit.SECONDS) }
+        val request = withTimeout(3000) { var r = host.request.value; while (r == null) { kotlinx.coroutines.delay(10); r = host.request.value }; r }
+        assertEquals("Desk PC" to digits, request.name to request.digits)
+        assertTrue(digits!!.matches(Regex("\\d{6}")))
+        request.allow()
+        assertEquals(phone.id, key.await())
+        assertNull(host.request.value)
+        assertEquals(true, connect().host.paired)
+        assertEquals(listOf(Guest(pc.id, "Desk PC")), GuestBook(File(folder, "guests.json")).guests.value)
+    }
+
+    @Test
+    fun `without the pairing page, or without a yes, nobody gets in`() = runBlocking {
+        suspend fun why(): PairingFailed.Why = assertFailsWith<PairingFailed> { connect(key = null).pair {} }.why
+        assertEquals(PairingFailed.Why.NotOpen, why())
+        host.takesRequests = true
+        val answer = async(kotlinx.coroutines.Dispatchers.Default) { while (host.request.value == null) kotlinx.coroutines.delay(5); host.request.value!!.decline() }
+        assertEquals(PairingFailed.Why.Declined, why())
+        answer.await()
+        assertEquals(PairingFailed.Why.Busy, why())
+        assertEquals(emptyList(), guests.guests.value)
+    }
+
+    @Test
+    fun `a stranger who skips pairing gets no screen`() {
+        val stranger = connect(key = null)
+        stranger.send(Message.Open())
+        assertFailsWith<IOException> { while (true) assertTrue(stranger.receive() !is Message.Stream) }
+        assertTrue(stage.got.isEmpty())
+    }
+
+    @Test
+    fun `a viewer that changes its number after seeing the host's is refused`() {
+        host.takesRequests = true
+        val connection = Connection.open(here.single(), pc, null)
+        connection.send(me)
+        connection.receive()
+        connection.send(Message.Pair(Message.Pair.Step.Ask, Pairing.commitment(Pairing.number()).toHex()))
+        assertEquals(Message.Pair.Step.Number, (connection.receive() as Message.Pair).step)
+        connection.send(Message.Pair(Message.Pair.Step.Reveal, Pairing.number().toHex()))
+        assertEquals(Message.Pair.Step.Declined, (connection.receive() as Message.Pair).step)
+        assertNull(host.request.value)
+    }
+
+    @Test
+    fun `another device at the phone's address is refused, and the phone found at the next`() {
+        val other = Host(Identity.create(), 0, GuestBook(File(folder, "other.json")), FakeStage()) { }.also { it.start() }
+        other.use {
+            guests.add(Guest(pc.id, "Desk PC"))
+            val wrong = Address("localhost", other.boundPort)
+            assertFailsWith<WrongDevice> { connect(at = listOf(wrong)) }
+            val found = connect(at = listOf(wrong) + here)
+            assertEquals(phone.id, found.hostKey)
+        }
+    }
+
+    @Test
+    fun `touches reach the screen they were meant for, and no other`() {
+        val viewer = paired()
+        assertEquals("Inner", viewer.next<Message.Displays>().displays.single().name)
+        viewer.send(Message.Open(size = 1920))
+        assertEquals(1920, (stage.next() as Message.Open).size)
+        val stream = viewer.next<Message.Stream>()
+        assertEquals(1080 to 2364, stream.width to stream.height)
+        val picture = viewer.next<Message.Picture>()
+        assertEquals(stream.number to true, picture.stream to picture.isKeyframe)
+        assertEquals("Desk PC", host.viewer.value?.name)
+
+        val touch = Message.Touch(stream.number, 0, Message.Touch.Phase.Down, 0.5f, 0.5f)
+        viewer.send(touch)
+        assertEquals(touch, stage.next())
+        stage.outlet!!.stream("h265", 2076, 2152)
+        val unfolded = viewer.next<Message.Stream>()
+        viewer.send(touch)
+        viewer.send(touch.copy(stream = unfolded.number))
+        assertEquals(unfolded.number, (stage.next() as Message.Touch).stream, "a touch meant for the folded screen is dropped")
+        viewer.send(Message.Key(4, true))
+        assertEquals(Message.Key(4, true), stage.next())
+        viewer.close()
+        assertEquals("closed", stage.next())
+        assertNull(host.viewer.value)
+    }
+
+    @Test
+    fun `a second viewer takes over, and the first is told by whom`() {
+        val first = paired()
+        first.send(Message.Open())
+        first.next<Message.Stream>()
+        stage.next()
+        val second = paired(Identity.create(), "Pad")
+        second.send(Message.Open())
+        assertEquals(Message.Notice(Message.Notice.TAKEN_OVER, "Pad"), first.next<Message.Notice>())
+        second.next<Message.Picture>()
+        assertEquals(listOf("closed", Message.Open()), listOf(stage.next(), stage.next()))
+        assertEquals("Pad", host.viewer.value?.name)
+    }
+
+    @Test
+    fun `a removed viewer is off the screen and a stranger again`() {
+        val viewer = paired()
+        viewer.send(Message.Open())
+        viewer.next<Message.Stream>()
+        host.remove(pc.id)
+        assertEquals(Message.Notice.REMOVED, viewer.next<Message.Notice>().notice)
+        assertEquals(false, connect().host.paired)
+    }
+
+    @Test
+    fun `a phone that can't share says why`() {
+        stage.problem = "Wireless debugging is off."
+        val viewer = paired()
+        viewer.send(Message.Open())
+        assertEquals("Wireless debugging is off.", viewer.next<Message.Notice>().detail)
+    }
+
+    @Test
+    fun `a slow network loses pictures, not touches or time`() {
+        guests.add(Guest(pc.id, "Desk PC"))
+        // A network that carries 2 MB a second.
+        val slow = ServerSocket(0, 5, InetAddress.getLoopbackAddress())
+        thread(isDaemon = true) {
+            val near = slow.accept().apply { receiveBufferSize = 32 shl 10 }
+            val far = Socket("127.0.0.1", host.boundPort).apply { receiveBufferSize = 32 shl 10 }
+            thread(isDaemon = true) { runCatching { near.getInputStream().copyTo(far.getOutputStream()) } }
+            runCatching {
+                val part = ByteArray(20_000)
+                while (true) {
+                    val size = far.getInputStream().read(part)
+                    if (size < 0) break
+                    near.getOutputStream().write(part, 0, size)
+                    Thread.sleep(10)
+                }
+            }
+        }
+        val viewer = connect(at = listOf(Address("127.0.0.1", slow.localPort)))
+        viewer.send(Message.Open())
+        viewer.next<Message.Picture>()
+        stage.next()
+        // 6 MB a second of pictures, for two seconds.
+        val feeder = thread(isDaemon = true) {
+            repeat(120) {
+                stage.outlet!!.picture(System.nanoTime(), it % 20 == 0, ByteArray(100_000))
+                Thread.sleep(16)
+            }
+            stage.outlet!!.send(Message.Clipboard("last"))
+        }
+        var oldest = 0L
+        var count = 0
+        var broken = false
+        var sequence = 1
+        while (true) {
+            when (val message = viewer.receive()) {
+                is Message.Picture -> {
+                    count++
+                    oldest = maxOf(oldest, System.nanoTime() - message.timeUs)
+                    if (message.sequence != sequence + 1 && !message.isKeyframe) broken = true
+                    sequence = message.sequence
+                }
+                is Message.Clipboard -> break
+                else -> {}
+            }
+        }
+        feeder.join()
+        println("$count of 120 pictures, the oldest ${oldest / 1_000_000} ms late")
+        assertTrue(count in 20..80, "$count pictures")
+        assertTrue(oldest < 900_000_000, "${oldest / 1_000_000} ms late")
+        assertTrue(!broken, "after a gap comes a keyframe")
+        assertTrue(generateSequence { stage.got.poll() }.any { it == "keyframe" })
+        assertNotNull(viewer)
+    }
+}
