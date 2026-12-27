@@ -36,7 +36,34 @@ The lower of the two versions counts.
 
 ## Pairing
 
-`a` is the viewer's id and `b` the host's, as 32 bytes each. `x` and `y` are 32 random bytes, new each time.
+There are three ways, all with `pair` messages. A scanned code and a PIN prove a secret and need nobody at the other device. The digits need a person at both. A `pair` message with `ask` starts the digits, one with `wait` or `prove` the others.
+
+### With a code or a PIN
+
+One side is the prover: the device where someone types the other's PIN, or scans the other's code. The other is the holder, whose PIN or code it is. Either can be the viewer.
+
+- **The viewer proves** (someone types the phone's PIN on the PC): it sends `prove` right after the `hello`s.
+- **The host proves** (someone scans the PC's code with the phone, or types the PC's PIN there): the viewer first sends `wait` and keeps the connection open for as long as it wants to be found. The host lists the viewers that wait and sends `prove` to the chosen one, or to each when it scanned a code, since a code doesn't say whose it is. A device that waits again replaces its older connection.
+
+| | From | `step` | `number` | |
+|---|---|---|---|---|
+| 1 | prover | `prove` | hex of its SPAKE2 message | `method`: `pin` or `code` |
+| 2 | holder | `answer` | hex of its SPAKE2 message | |
+| 3 | prover | `confirm` | hex of HMAC-SHA256(key, `"ciderpane prover 1"`) | |
+| 4 | holder | `allowed` | hex of HMAC-SHA256(key, `"ciderpane holder 1"`) | The holder has saved the prover |
+| 5 | prover | `allowed` | none | The prover checked step 4 and has saved the holder |
+
+The connection then ends, and the viewer connects again. Instead of step 2 the holder can answer `closed` (it has no such secret, or takes none from here) or `locked` (too many wrong PINs), and instead of step 4 `wrong`, with the number of tries `left` for a PIN.
+
+SPAKE2 is BoringSSL's, over edwards25519, with a 64 byte key. The prover has the role of Alice. The names are the 32 byte ids of the prover and the holder, so a proof is worth nothing on any other connection. The password is `"ciderpane pin 1"` + the PIN, or `"ciderpane code 1"` + the code.
+
+**PIN:** 4 to 12 digits, set by the person on each device and never sent. `"pin": true` in a `hello` says that there is one. A try counts from the moment the holder answers `prove`, so leaving in the middle doesn't make it free. After 5 wrong tries in a row, over all connections and restarts, the PIN is locked until it is set again on that device. A host takes a PIN only from near addresses (local or Tailscale). It tells its person who was added this way.
+
+**Code:** 14 random letters of `A-Z2-7`, for one use, while it is on the screen. The QR code says `CIDER:` + the code. That fits the smallest QR code, version 1 at level M.
+
+### With digits
+
+For a host without a PIN, and only while its pairing page is open. `a` is the viewer's id and `b` the host's, as 32 bytes each. `x` and `y` are 32 random bytes, new each time.
 
 | | From | `step` | `number` |
 |---|---|---|---|
@@ -53,7 +80,7 @@ SHA-256("ciderpane digits 1" + a + b + x + y), first 8 bytes as a big-endian uns
 
 A person compares them. The host saves the viewer once they accept on the host. The viewer saves the host once it got `allowed` **and** the person has accepted on the viewer too. Without the second, someone in between could pose as the host. The connection then ends, and the viewer connects again.
 
-A paired viewer may ask again, as one that has forgotten the host would. The host answers `closed` to `ask` unless its pairing page is open, and `busy` when someone else is asking or asked less than a second ago.
+A paired viewer may pair again, as one that has forgotten the host would. The host answers `closed` to `ask` unless its pairing page is open, and `busy` when someone else is asking or asked less than a second ago.
 
 ## Messages
 
@@ -61,8 +88,8 @@ A paired viewer may ask again, as one that has forgotten the host would. The hos
 
 | Kind | Name | From | Limit | Body |
 |---|---|---|---|---|
-| 1 | hello | both | 64 Ki | JSON: `version`, `name`, `kind` (`phone`, `pc`, `mac`, `tablet`), `abilities`, `transports`, `addresses` (`host`, `port`), `paired` |
-| 2 | pair | both | 64 Ki | JSON: `step`, `number` |
+| 1 | hello | both | 64 Ki | JSON: `version`, `name`, `kind` (`phone`, `pc`, `mac`, `tablet`), `abilities`, `transports`, `addresses` (`host`, `port`), `paired`, `pin` |
+| 2 | pair | both | 64 Ki | JSON: `step`, `number`, `method`, `left` |
 | 3 | displays | H | 64 Ki | JSON: `displays`, each with `id`, `name`, `width`, `height`, `density`, `virtual` |
 | 4 | open | V | 64 Ki | JSON: `display`, `size` (longest side in pixels, 0 for all), `codecs` (best first), `fps`, `mbps`, `sound`, `keyboard` (the viewer has real keys, so the host needn't show its own) |
 | 5 | close | V | 0 | Stop showing |

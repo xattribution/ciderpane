@@ -1,6 +1,8 @@
 package app.ciderpane.android.share
 
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
 import app.ciderpane.android.helper.IHelper
 import app.ciderpane.link.Message
 import app.ciderpane.link.Message.Touch.Phase
@@ -40,20 +42,22 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
     /** One start of scrcpy. */
     private inner class Run {
         private val startedAt = System.nanoTime()
-        private val control: ParcelFileDescriptor
+        private val sockets: Array<ParcelFileDescriptor>
         private val writer = Executors.newSingleThreadExecutor { Thread(it, "scrcpy control").apply { isDaemon = true } }
         private val output: DataOutputStream
 
         init {
-            val (video, audio, control) = helper.open(
+            val sockets = helper.open(
                 arrayOf(
                     "log_level=info", "send_device_meta=false", "cleanup=true", "power_on=true", "keep_active=true", "clipboard_autosync=true",
                     "display_id=${request.display}", "video_codec=h265", "max_size=${request.size.coerceIn(0, 4096)}", "max_fps=${request.fps.coerceIn(10, 120)}",
                     "video_bit_rate=${mbps * 1_000_000}", "audio=${request.sound}", "audio_codec=opus", "audio_bit_rate=128000",
                 ).let { if (request.sound) it else it.filterNot { option -> option.startsWith("audio_") }.toTypedArray() },
             )
-            this.control = control
-            output = DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(ParcelFileDescriptor.dup(control.fileDescriptor)).buffered())
+            // The readers close theirs, so what ends them has its own.
+            this.sockets = Array(sockets.size) { sockets[it].dup() }
+            val (video, audio, control) = sockets
+            output = DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(control.dup()).buffered())
             thread(name = "scrcpy video", isDaemon = true) { read(video, ::readVideo) { ended(this) } }
             thread(name = "scrcpy audio", isDaemon = true) { read(audio, ::readAudio) {} }
             thread(name = "scrcpy messages", isDaemon = true) { read(control, ::readMessages) {} }
@@ -91,6 +95,11 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
             writer.awaitTermination(300, TimeUnit.MILLISECONDS)
             if (endsScrcpy) runCatching { helper.end() }
             runCatching { output.close() }
+            // Without its connections scrcpy ends by itself, also when the helper that started it is gone.
+            for (socket in sockets) {
+                runCatching { Os.shutdown(socket.fileDescriptor, OsConstants.SHUT_RDWR) }
+                runCatching { socket.close() }
+            }
         }
     }
 

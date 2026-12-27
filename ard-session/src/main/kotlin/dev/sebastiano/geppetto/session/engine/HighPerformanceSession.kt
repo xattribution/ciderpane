@@ -11,6 +11,7 @@
 // [HighPerformanceSession.chooseOwnSession]. The display updates are armed as the live run of
 // marionettectl on 2026-12-08 armed them (one pixel a second) unless [HighPerformanceSession.Options.armsWholeScreen]
 // is set. Key repeat (225 ms, then every 30 ms) follows MarionetteKit's SessionModel.swift.
+// Changed again for Ciderpane: it can drag files out of the Mac (FileDrags).
 package dev.sebastiano.geppetto.session.engine
 
 import dev.sebastiano.geppetto.ard.core.CursorState

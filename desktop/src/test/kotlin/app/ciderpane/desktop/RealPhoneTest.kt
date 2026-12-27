@@ -68,8 +68,8 @@ class RealPhoneTest {
         open()
     }
 
-    private fun open() {
-        val phone = Device(kind = Kind.Phone, name = "Fold", addresses = listOf(Address("127.0.0.1", PORT)), key = phoneKey())
+    private fun open(port: Int = PORT) {
+        val phone = Device(kind = Kind.Phone, name = "Fold", addresses = listOf(Address("127.0.0.1", port)), key = phoneKey())
         session = PhoneSession(phone, identity, Settings(File(folder, "s"), File(folder, "Downloads")), LastPictures(folder, Plain), ClipboardBridge(board, { copies }, log::add), false, { emptyList() }, {}, { log += "${System.currentTimeMillis() % 100000} $it" })
         until("the picture", 20_000) { session.state.value is LinkState.Live }
     }
@@ -222,6 +222,121 @@ class RealPhoneTest {
 
         shell("am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT https://example.com/x -n app.ciderpane/app.ciderpane.android.share.SendActivity")
         until("the link") { runCatching { board.getData(java.awt.datatransfer.DataFlavor.stringFlavor) }.getOrNull() == "https://example.com/x" }
+    }
+
+    @Test
+    fun `its sound comes at its own pitch in each ear`() {
+        session.close()
+        val pcm = java.io.ByteArrayOutputStream()
+        val sizes = java.util.TreeMap<Int, Int>()
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            val viewer = app.ciderpane.link.Viewer.connect(listOf(Address("127.0.0.1", PORT)), identity, PhoneSession.thisPc(), phoneKey())
+            viewer.send(Message.Open(fps = 60, mbps = 10, keyboard = true))
+            var isAsked = false
+            app.ciderpane.desktop.media.SoundDecoder(app.ciderpane.desktop.media.SoundFormat.Opus).use { decoder ->
+                kotlinx.coroutines.withTimeoutOrNull(9_000) {
+                    viewer.receiveEach { message ->
+                        if (message is Message.Picture && !isAsked) {
+                            isAsked = true
+                            kotlin.concurrent.thread { share("--ez beep true") }
+                        }
+                        if (message is Message.Sound) sizes.merge(message.data.size / 50 * 50, 1, Int::plus)
+                        if (message is Message.Sound) decoder.decode(message.data)?.let(pcm::writeBytes)
+                    }
+                }
+            }
+            viewer.close()
+        }
+        val samples = java.nio.ByteBuffer.wrap(pcm.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val all = samples.remaining() / 2
+        println("loudest ${(0 until all * 2).maxOfOrNull { kotlin.math.abs(samples[it].toInt()) }} in $sizes")
+        val start = (0 until all).firstOrNull { kotlin.math.abs(samples[it * 2].toInt()) > 2000 } ?: error("no sound in $all samples")
+        val from = start + 24_000
+        assertTrue(from + 96_000 < all, "only ${all - start} samples of sound")
+        fun pitch(channel: Int) = (from + 1 until from + 96_000).count { samples[(it - 1) * 2 + channel] < 0 && samples[it * 2 + channel] >= 0 } / 2.0
+        println("left ${pitch(0)} Hz, right ${pitch(1)} Hz")
+        assertTrue(kotlin.math.abs(pitch(0) - 440) < 4 && kotlin.math.abs(pitch(1) - 880) < 4)
+    }
+
+    /** A connection to the phone that the test can cut, or let go silent as when Wi-Fi is lost. */
+    private class Line(private val to: Int) : AutoCloseable {
+        private val door = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())
+        private val ends = java.util.concurrent.CopyOnWriteArrayList<java.net.Socket>()
+        val port get() = door.localPort
+
+        @Volatile var isSilent = false
+
+        init {
+            kotlin.concurrent.thread(isDaemon = true) {
+                runCatching {
+                    while (true) {
+                        val near = door.accept()
+                        val far = java.net.Socket("127.0.0.1", to)
+                        ends += listOf(near, far)
+                        for ((a, b) in listOf(near to far, far to near)) kotlin.concurrent.thread(isDaemon = true) {
+                            runCatching {
+                                val bytes = ByteArray(64 shl 10)
+                                while (true) {
+                                    val count = a.getInputStream().read(bytes)
+                                    if (count < 0) break
+                                    while (isSilent) Thread.sleep(20)
+                                    b.getOutputStream().write(bytes, 0, count)
+                                }
+                            }
+                            runCatching { a.close() }
+                            runCatching { b.close() }
+                        }
+                    }
+                }
+            }
+        }
+
+        fun cut() = ends.onEach { it.close() }.clear()
+
+        override fun close() {
+            door.close()
+            cut()
+        }
+    }
+
+    @Test
+    fun `comes back by itself after the line, the helper and the app die`() {
+        session.close()
+        Line(PORT).use { line ->
+            open(line.port)
+            fun comesBack(what: String, millis: Long, act: () -> Unit) {
+                val before = System.nanoTime()
+                act()
+                until("noticing: $what", millis) { session.state.value !is LinkState.Live }
+                val noticed = (System.nanoTime() - before) / 1_000_000
+                until("coming back: $what", 25_000) { session.state.value is LinkState.Live }
+                println("$what: noticed after $noticed ms, back after ${(System.nanoTime() - before) / 1_000_000} ms")
+            }
+            comesBack("cut", 3_000) { line.cut() }
+            comesBack("silent", 20_000) {
+                line.isSilent = true
+                kotlin.concurrent.thread {
+                    Thread.sleep(12_000)
+                    // Those connections are dead, and the network is back.
+                    line.cut()
+                    line.isSilent = false
+                }
+            }
+            // The next one counts from scratch only after half a minute of pictures.
+            Thread.sleep(500)
+            session.close()
+            open(line.port)
+            // The picture goes on without the helper, and nothing is left of it afterwards.
+            fun captures() = shell("ps -A -o ARGS | grep scrcpy.Server | grep -v grep").lines().count { it.isNotBlank() }
+            shell("kill -9 $(pidof ciderpane_helper)")
+            Thread.sleep(3_000)
+            assertEquals(LinkState.Live::class, session.state.value::class)
+            assertEquals(1, captures())
+            session.close()
+            until("the capture's end") { captures() == 0 }
+            open(line.port)
+            comesBack("app killed", 8_000) { shell("run-as app.ciderpane kill -9 $(pidof app.ciderpane)") }
+        }
     }
 
     /** The person says yes on both sides, and each knows the other from then on. */

@@ -102,6 +102,27 @@ class ScreensTest {
     }
 
     @Test
+    fun `files on their way, and where to let go of them`() {
+        val items = listOf(
+            Transfers.Item(1, "Copying “Quarterly report with a rather long name, final.pdf” to Fold", bytes = 128_000_000, total = 340_000_000),
+            Transfers.Item(2, "“photo.jpg” is in Downloads", isMoving = false, shows = File("photo.jpg")),
+            Transfers.Item(3, "The phone isn't connected.", isMoving = false),
+        )
+        for (dark in listOf(false, true)) Stage(760, 420) {
+            CiderpaneTheme(dark) {
+                androidx.compose.foundation.layout.Row {
+                    app.ciderpane.desktop.ui.TransferPanel(items, {})
+                    androidx.compose.foundation.layout.Column {
+                        app.ciderpane.desktop.ui.DropStrip("Copy to this PC", false)
+                        app.ciderpane.desktop.ui.DropStrip("Copy to this PC", true)
+                    }
+                }
+            }
+        }.apply { run(200) }.shoot("files-${if (dark) "dark" else "light"}")
+        assertEquals(listOf("128 of 340 MB", "3.4 GB", "0 of 2 KB"), listOf(app.ciderpane.desktop.ui.amount(128_000_000, 340_000_000), app.ciderpane.desktop.ui.amount(3_400_000_000, null), app.ciderpane.desktop.ui.amount(0, 2_000)))
+    }
+
+    @Test
     fun `a session, and the list after it`() {
         val demo = DemoMac()
         val model = model(demo)

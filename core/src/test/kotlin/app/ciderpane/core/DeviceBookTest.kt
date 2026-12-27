@@ -78,4 +78,20 @@ class DeviceBookTest {
         book.remove("b")
         assertEquals(listOf(studio), DeviceBook(file, flip).devices.value)
     }
+
+    @Test
+    fun `a phone that is paired again keeps its name, and its new place comes along`() {
+        val book = DeviceBook(file, flip)
+        val phone = Device(kind = Kind.Phone, name = "Fold", addresses = listOf(Address("100.64.0.9", 47665)), key = "ab".repeat(32))
+        book.addPaired(phone)
+        book.save(phone.copy(name = "My Fold"), null)
+        val again = book.addPaired(Device(kind = Kind.Phone, name = "Fold", addresses = listOf(Address("192.168.1.9", 47665)), key = phone.key))
+        assertEquals(phone.id, again.id)
+        assertEquals("My Fold", again.name)
+        assertEquals(listOf("192.168.1.9", "100.64.0.9"), DeviceBook(file, flip).devices.value.single().addresses.map { it.host })
+        book.learn(phone.id, listOf(Address("10.0.0.4", 47665)))
+        assertEquals("10.0.0.4", DeviceBook(file, flip).devices.value.single().learned.single().host)
+        book.learn(phone.id, emptyList())
+        assertEquals(1, book.devices.value.single().learned.size)
+    }
 }

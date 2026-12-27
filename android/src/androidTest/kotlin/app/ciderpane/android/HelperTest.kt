@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -28,7 +29,8 @@ fun shell(command: String): String {
 
 fun helper(): IHelper {
     val app = InstrumentationRegistry.getInstrumentation().targetContext
-    HelperProvider.helper.value?.let { return it }
+    // One that is running already takes a moment to find the app again.
+    runBlocking { withTimeoutOrNull(3_000) { HelperProvider.helper.filterNotNull().first() } }?.let { return it }
     shell(Helper.command(app.applicationInfo.sourceDir, app.packageName, app.applicationInfo.uid))
     return runBlocking { withTimeout(10_000) { HelperProvider.helper.filterNotNull().first() } }
 }
@@ -38,7 +40,7 @@ class HelperTest {
     @Test
     fun theHelperGivesTheAppTheScreen() {
         val helper = helper()
-        assertEquals(app.applicationInfo.sourceDir, helper.apk())
+        assertEquals(InstrumentationRegistry.getInstrumentation().targetContext.applicationInfo.sourceDir, helper.apk())
         val (video, audio, control) = helper.open(arrayOf("video_codec=h265", "max_size=1280", "send_device_meta=false", "audio=true", "cleanup=true"))
         DataInputStream(ParcelFileDescriptor.AutoCloseInputStream(video)).use { picture ->
             assertEquals("h265", ByteArray(4).also(picture::readFully).decodeToString())

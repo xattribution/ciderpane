@@ -31,6 +31,8 @@ object Helper {
     private const val TAG = "CiderpaneHelper"
     private const val SCRCPY = "5.2"
     private const val START_LIMIT_MS = 10_000L
+    private const val MUSIC = 3
+    private const val REMOTE_SUBMIX = 0x8000
 
     private val user = Process.myUserHandle().hashCode()
     private val servers = CopyOnWriteArraySet<java.lang.Process>()
@@ -175,6 +177,7 @@ object Helper {
                 if (!server.isAlive) throw IllegalStateException("scrcpy didn't start: $said")
                 if (socket.peerCredentials.uid != Process.myUid() || socket.peerCredentials.pid == Process.myPid()) socket.close() else sockets += socket
             }
+            if ("audio=true" in options) thread(name = "volume") { runCatching(::captureAtFullVolume).onFailure { Log.i(TAG, "volume: $it") } }
             return Array(3) { ParcelFileDescriptor.dup(sockets[it].fileDescriptor) }
         } catch (failure: Exception) {
             server.destroy()
@@ -184,6 +187,16 @@ object Helper {
             waiting.close()
             sockets.forEach { it.close() }
         }
+    }
+
+    /**
+     * Android has a volume of its own for sound that is captured, which starts as low as the phone's. The viewer has one
+     * too, so this one is best at full. The phone's speaker keeps its own. Android before 14 doesn't know this command.
+     */
+    private fun captureAtFullVolume() {
+        fun said(vararg command: String) = ProcessBuilder(*command).redirectErrorStream(true).start().inputStream.bufferedReader().readText()
+        val most = Regex("""\[0\.\.(\d+)]""").find(said("cmd", "media_session", "volume", "--stream", "$MUSIC", "--get"))?.groupValues?.get(1) ?: return
+        said("cmd", "audio", "set-device-volume", "$MUSIC", most, "$REMOTE_SUBMIX")
     }
 
     private fun unblock(name: String) {

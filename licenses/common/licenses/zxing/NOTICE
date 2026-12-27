@@ -1,0 +1,5 @@
+ZXing ("Zebra Crossing")
+Copyright ZXing authors
+https://github.com/zxing/zxing, Apache License 2.0
+
+Both apps use its core library, 3.6.0, unchanged, to draw and read pairing codes.
