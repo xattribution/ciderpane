@@ -135,6 +135,8 @@ class ScreensTest {
         val session = model.session!!
         stage.run(10_000) { session.state.value is LinkState.Live && session.pictureCount > 5 }
         assertTrue(session.state.value is LinkState.Live, "live, not ${session.state.value}")
+        // The first pictures can come before the Mac has the size that was asked for.
+        stage.run(5000) { session.surface.size?.first == 2560 }
         stage.scene.sendPointerEvent(PointerEventType.Move, Offset(640f, 400f))
         stage.scene.sendPointerEvent(PointerEventType.Press, Offset(640f, 400f), button = PointerButton.Primary)
         stage.scene.sendPointerEvent(PointerEventType.Release, Offset(640f, 400f), button = PointerButton.Primary)

@@ -9,6 +9,7 @@ import dev.sebastiano.geppetto.session.engine.HighPerformanceSession
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.State
 import dev.sebastiano.geppetto.session.transport.Endpoint
 import dev.sebastiano.geppetto.session.transport.TransportException
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
@@ -108,7 +109,7 @@ class MacLink(
     private var current: HighPerformanceSession? = null
 
     private val lock = Any()
-    private val stall = DecodeStallDetector()
+    private val stall = DecodeStallDetector(firstThreshold = 5.seconds)
 
     /** The stream each picture in the decoder came in, by RTP timestamp. Under [lock]. */
     private val inFlight = LinkedHashMap<Long, UInt>()

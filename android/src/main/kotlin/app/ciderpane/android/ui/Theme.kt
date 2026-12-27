@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.ciderpane.core.Kind
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
@@ -92,7 +93,8 @@ fun PhoneTheme(isTv: Boolean = false, isDark: Boolean = isTv || isSystemInDarkTh
 fun Modifier.ring(shape: Shape = CircleShape): Modifier = composed {
     var isFocused by remember { mutableStateOf(false) }
     val ink = MaterialTheme.colorScheme.onSurface
-    onFocusChanged { isFocused = it.hasFocus }.drawWithContent {
+    // Above its neighbors, which would cover the outline.
+    zIndex(if (isFocused) 1f else 0f).onFocusChanged { isFocused = it.hasFocus }.drawWithContent {
         drawContent()
         if (!isFocused) return@drawWithContent
         // Around the thing with a gap, so that it shows on every color.

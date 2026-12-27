@@ -10,6 +10,7 @@ import app.ciderpane.link.Reach
 import app.ciderpane.link.Viewer
 import app.ciderpane.link.WrongDevice
 import dev.sebastiano.geppetto.session.engine.DecodeStallDetector
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
@@ -112,7 +113,7 @@ class DeviceLink(
     var receiver: (Incoming) -> FileSink = { throw FilesFailed("Files can't be sent there.") }
 
     private val lock = Any()
-    private val stall = DecodeStallDetector()
+    private val stall = DecodeStallDetector(firstThreshold = 5.seconds)
     private var lastAsked: TimeMark? = null
 
     @Volatile

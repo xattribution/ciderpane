@@ -75,4 +75,23 @@ class DecodeStallDetectorTest {
         assertFalse(detector.isStalled(start + 100.milliseconds))
         assertFalse(detector.isStalled(start + 1500.milliseconds))
     }
+
+    @Test
+    fun startingUpMayTakeLonger() {
+        val detector = DecodeStallDetector(firstThreshold = 5.seconds)
+        repeat(5) { detector.noteSubmitted() }
+        assertFalse(detector.isStalled(start))
+        detector.noteSubmitted()
+        assertFalse(detector.isStalled(start + 4.seconds))
+        detector.noteSubmitted()
+        assertTrue(detector.isStalled(start + 5.seconds))
+        // From then on it is as quick as ever, once something came out.
+        detector.noteSubmitted()
+        detector.noteDelivered()
+        assertFalse(detector.isStalled(start + 8.seconds))
+        repeat(4) { detector.noteSubmitted() }
+        assertFalse(detector.isStalled(start + 9.seconds))
+        detector.noteSubmitted()
+        assertTrue(detector.isStalled(start + 10.seconds))
+    }
 }

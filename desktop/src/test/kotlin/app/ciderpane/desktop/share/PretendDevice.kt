@@ -1,5 +1,6 @@
 package app.ciderpane.desktop.share
 
+import app.ciderpane.link.FileSink
 import app.ciderpane.link.GuestBook
 import app.ciderpane.link.Host
 import app.ciderpane.link.Identity
@@ -16,7 +17,10 @@ import java.awt.RenderingHints
 import java.awt.image.BufferedImage
 import java.awt.image.DataBufferInt
 import java.io.File
+import java.io.OutputStream
 import java.net.InetAddress
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlin.test.Test
@@ -69,8 +73,16 @@ class PretendDevice {
     private inner class Pretend(val kind: String) : Stage {
         val isPc = kind == "pc"
         val name = mapOf("pc" to "Office PC", "phone" to "Galaxy Fold", "tv" to "Living room")[kind]!!
-        override fun hello() = Message.Hello(name = name, kind = kind, abilities = if (isPc) listOf("sound", "pointer", "keyboard") else listOf("back", "home", "recents"))
+        override fun hello() = Message.Hello(name = name, kind = kind, abilities = if (isPc) listOf("sound", "pointer", "keyboard", "files", "clipboard") else listOf("back", "home", "recents"))
         override fun displays() = if (isPc) listOf(Message.Display(1, "Left", 2560, 1440, 96), Message.Display(2, "Right", 1920, 1200, 96)) else listOf(Message.Display(0, name, 1080, 2520, 420))
+        /** Only counts them. */
+        override fun receive(files: Message.Files) = object : FileSink {
+            private val sum = MessageDigest.getInstance("MD5")
+            override fun next(file: Message.Files.File): OutputStream = DigestOutputStream(OutputStream.nullOutputStream(), sum)
+            override fun done() = say("files ${files.files.map { "${it.name} ${it.size}" }} ${sum.digest().joinToString("") { "%02x".format(it) }}")
+            override fun undo(why: Message.FilesEnd) = say("no files: $why")
+        }
+
         override fun open(request: Message.Open, outlet: Outlet): Screen {
             say("open $request")
             val (w, h) = when {
