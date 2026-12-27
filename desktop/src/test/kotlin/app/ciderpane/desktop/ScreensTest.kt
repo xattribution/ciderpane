@@ -9,7 +9,7 @@ import app.ciderpane.link.Message
 import app.ciderpane.link.Identity
 import app.ciderpane.link.Host
 import app.ciderpane.link.GuestBook
-import app.ciderpane.core.PhonePairing
+import app.ciderpane.core.DevicePairing
 import app.ciderpane.core.CodePicture
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
@@ -294,13 +294,13 @@ class ScreensTest {
         // The phone's PIN, typed here.
         phone.pin.set("4821")
         val pairing = model.pair(listOf(Address("127.0.0.1", phone.host.boundPort)))
-        fun await(isDone: (PhonePairing.State) -> Boolean) = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5000) { pairing.state.first(isDone) } }
-        await { it is PhonePairing.State.NeedsPin }
+        fun await(isDone: (DevicePairing.State) -> Boolean) = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5000) { pairing.state.first(isDone) } }
+        await { it is DevicePairing.State.NeedsPin }
         pairing.enter("0000")
-        val wrong = await { (it as? PhonePairing.State.NeedsPin)?.problem != null }
-        assertEquals("That isn't the PIN of this phone. 4 more tries.", (wrong as PhonePairing.State.NeedsPin).problem)
+        val wrong = await { (it as? DevicePairing.State.NeedsPin)?.problem != null }
+        assertEquals("That isn't the PIN of this phone. 4 more tries.", (wrong as DevicePairing.State.NeedsPin).problem)
         pairing.enter("4821")
-        assertEquals("Fold", (await { it is PhonePairing.State.Paired } as PhonePairing.State.Paired).phone.name)
+        assertEquals("Fold", (await { it is DevicePairing.State.Paired } as DevicePairing.State.Paired).device.name)
         assertEquals(1, phone.guests.guests.value.size)
 
         // How typing it looks.
@@ -313,5 +313,43 @@ class ScreensTest {
         click(500, 545)
         typing.run(1500)
         typing.shoot("phone-pin")
+    }
+
+    @Test
+    fun `sharing this PC`() {
+        val model = AppModel(folder, WindowsSecrets, clipboard = { ClipboardBridge(Clipboard("test"), { 0 }, it) }, takesKeyboard = false, shareAt = java.net.InetAddress.getLoopbackAddress())
+        closing += { kotlinx.coroutines.runBlocking { model.quit() } }
+        model.book.save(Device(name = "Mac mini", addresses = listOf(Address("a", 5900)), username = "x"), null)
+        for ((kind, name) in listOf(Kind.Phone to "Fold", Kind.Pc to "WORKSHOP", Kind.Tv to "Living room")) {
+            model.book.addPaired(Device(kind = kind, name = name, addresses = listOf(Address("b", 47665)), key = name.padEnd(64, '0')))
+        }
+        fun page(isDark: Boolean) = Stage(1000, 900) { CiderpaneTheme(isDark) { DevicesScreen(model, { emptyList() }) { _, _ -> } } }
+        fun Stage.click(x: Int, y: Int) {
+            for (type in listOf(PointerEventType.Press, PointerEventType.Release)) {
+                scene.sendPointerEvent(type, Offset(x.toFloat(), y.toFloat()), button = PointerButton.Primary, buttons = PointerButtons(isPrimaryPressed = type == PointerEventType.Press))
+            }
+            run(400)
+        }
+        val list = page(true).apply { run(300) }
+        list.shoot("devices")
+        list.click(1000 - 8 - 32 - 4 - 16, 24)
+        list.shoot("share-off")
+        list.click(660, 425)
+        assertTrue(model.settings.sharesPc)
+        list.run(3000) { model.sharing.host.value != null }
+        list.run(300)
+        model.sharing.guests.add(app.ciderpane.link.Guest("1".repeat(64), "Fold"))
+        model.sharing.guests.add(app.ciderpane.link.Guest("2".repeat(64), "Living room TV"))
+        list.run(300)
+        list.shoot("share-dark")
+        // Whoever scans it can see this PC.
+        val image = list.scene.render(System.nanoTime()).use(Bitmap::makeFromImage)
+        val code = PairingCode.read(CodePicture.read(ByteArray(1000 * 900) { at -> image.getColor(at % 1000, at / 1000).let { (it shr 8 and 0xFF).toByte() } }, 1000, 900)!!)!!
+        val scanned = kotlinx.coroutines.runBlocking {
+            app.ciderpane.core.pairByCode(code, listOf(app.ciderpane.core.DevicePlace(listOf(Address("127.0.0.1", model.sharing.host.value!!.boundPort)), null)), Identity.create(), Message.Hello(name = "Pixel", kind = "phone"))
+        }
+        assertEquals(Kind.Pc, scanned?.kind)
+        assertEquals("Pixel", model.sharing.guests.guests.value.last().name)
+        closing.removeLast().invoke()
     }
 }

@@ -82,8 +82,8 @@ interface Screen : Closeable {
 
 /** Where a [Screen] puts what it shows. */
 interface Outlet {
-    /** The pictures from here on have this size. */
-    fun stream(codec: String, width: Int, height: Int)
+    /** The pictures from here on have this size. Gives the stream's number. */
+    fun stream(codec: String, width: Int, height: Int): Int
     fun picture(timeUs: Long, isKeyframe: Boolean, data: ByteArray)
     fun sound(timeUs: Long, data: ByteArray)
     fun send(message: Message)
@@ -503,9 +503,9 @@ class Host(
             return runCatching { message.number!!.fromHex() }.getOrElse { throw BadMessage("$step without its number") }
         }
 
-        override fun stream(codec: String, width: Int, height: Int) {
+        override fun stream(codec: String, width: Int, height: Int): Int {
             connection.send(Message.Stream(stream + 1, codec, width, height))
-            stream++
+            return ++stream
         }
 
         override fun picture(timeUs: Long, isKeyframe: Boolean, data: ByteArray) =

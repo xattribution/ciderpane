@@ -35,6 +35,16 @@ object PhoneKeys : KeyMap {
         return plain.getOrNull(code - 1)?.takeIf { it != 0 }
     }
 
+    /** The other way around, for keys that come from another device: the scan code, with [EXTENDED] for the second key of a kind. */
+    fun scanCode(usage: Int): Int? = codes[usage]
+
+    const val EXTENDED = 0x100
+
+    private val codes: Map<Int, Int> by lazy {
+        extended.entries.associate { (code, usage) -> usage to (code or EXTENDED) } + mapOf(0x46 to (0x37 or EXTENDED)) +
+            plain.withIndex().filter { it.value != 0 }.associate { it.value to it.index + 1 }
+    }
+
     /** Print Screen, Num and Scroll Lock, and the media keys. Caps Lock goes to the phone, which keeps its own. */
     override fun staysWithWindows(vk: Int) = vk == 0x90 || vk == 0x91 || vk == 0x2C || vk in 0xA6..0xB7
 }

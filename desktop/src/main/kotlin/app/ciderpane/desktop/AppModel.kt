@@ -7,10 +7,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.Device
+import app.ciderpane.core.Kind
 import app.ciderpane.core.DeviceBook
-import app.ciderpane.core.PhonePairing
-import app.ciderpane.core.PhonePlace
-import app.ciderpane.core.PhoneWaiting
+import app.ciderpane.core.DevicePairing
+import app.ciderpane.core.DevicePlace
+import app.ciderpane.core.DeviceWaiting
 import app.ciderpane.core.SecretBox
 import app.ciderpane.desktop.windows.ClipboardBridge
 import app.ciderpane.desktop.windows.DeviceFinder
@@ -19,7 +20,9 @@ import app.ciderpane.link.Address
 import app.ciderpane.link.Identity
 import app.ciderpane.link.PinBook
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.Connector
+import app.ciderpane.desktop.share.PcSharing
 import java.io.File
+import java.net.InetAddress
 import java.util.Properties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -34,6 +37,11 @@ class Settings(
     private val values = Properties().apply { if (file.exists()) file.inputStream().use(::load) }
 
     var ctrlIsCommand by saved("ctrlIsCommand", true, String::toBooleanStrictOrNull)
+    /** Whether this PC can be seen from other devices, also with the window closed. */
+    var sharesPc by saved("sharesPc", false, String::toBooleanStrictOrNull)
+
+    /** Whether it was said that Ciderpane goes on with the window closed. */
+    var knowsTray by saved("knowsTray", false, String::toBooleanStrictOrNull)
     var playsSound by saved("playsSound", true, String::toBooleanStrictOrNull)
 
     /** Whether the bar stays in full screen, and where along the top it is: 0 is the left end, 1 the right. */
@@ -79,9 +87,12 @@ class AppModel(
     private val clipboard: (log: (String) -> Unit) -> ClipboardBridge = { ClipboardBridge(log = it) },
     private val takesKeyboard: Boolean = true,
     private val findPhone: suspend (key: String) -> List<Address> = DeviceFinder::addressesOf,
+    /** Where this PC is shared: everywhere, unless this is a test. */
+    shareAt: InetAddress? = null,
+    downloads: File = Explorer.downloads,
 ) {
     val book = DeviceBook(File(folder, "macs.json"), secrets)
-    val settings = Settings(File(folder, "settings.properties"))
+    val settings = Settings(File(folder, "settings.properties"), downloads)
     val pictures = LastPictures(folder, secrets)
     private val log = SessionLog(File(folder, "session.log"))
 
@@ -89,7 +100,7 @@ class AppModel(
     var session by mutableStateOf<Session?>(null)
         private set
 
-    /** Who this PC is to a phone. */
+    /** Who this PC is to devices with Ciderpane. */
     private val identity by lazy {
         val file = File(folder, "link.key")
         runCatching { Identity.fromBytes(secrets.open(file.readBytes())) }.getOrElse {
@@ -100,23 +111,40 @@ class AppModel(
         }
     }
 
-    /** What to type on a phone to pair it with this PC from there. */
+    /** What to type on another device to pair it with this PC from there. */
     val pin = PinBook(File(folder, "pin"), secrets::seal, secrets::open)
 
-    private fun thisPc() = PhoneSession.thisPc().copy(pin = pin.state.value == PinBook.State.On)
+    val sharing = PcSharing(
+        folder, { identity }, pin, settings, { runCatching { clipboard(log::write) }.getOrNull() }, log::write,
+        if (shareAt == null) Kind.Pc.usualPort else 0, shareAt, isAnnounced = shareAt == null,
+    )
 
-    fun pair(addresses: List<Address>) = PhonePairing(addresses, identity, thisPc(), log::write)
+    init {
+        if (settings.sharesPc) sharing.start()
+    }
 
-    /** Lets the phones at [places] pair with this PC from their side, until it is canceled. */
-    suspend fun waitForPhones(places: () -> List<PhonePlace>, code: () -> String?, onPaired: (Device) -> Unit) {
+    fun sharePc(on: Boolean) {
+        settings.sharesPc = on
+        if (on) sharing.start() else sharing.stop()
+    }
+
+    /** What this PC says it is on the network, so that it doesn't find itself. */
+    suspend fun ownId() = withContext(Dispatchers.IO) { identity.id }
+
+    private fun thisPc() = LinkSession.thisPc().copy(pin = pin.state.value == PinBook.State.On)
+
+    fun pair(addresses: List<Address>) = DevicePairing(addresses, identity, thisPc(), log::write)
+
+    /** Lets the devices at [places] pair with this PC from their side, until it is canceled. */
+    suspend fun waitForPhones(places: () -> List<DevicePlace>, code: () -> String?, onPaired: (Device) -> Unit) {
         // Making or reading the key takes a moment.
         val identity = withContext(Dispatchers.IO) { identity }
-        PhoneWaiting(identity, ::thisPc, pin, { key -> book.devices.value.any { it.key == key } }, log::write).run(places, code, onPaired)
+        DeviceWaiting(identity, ::thisPc, pin, { key -> book.devices.value.any { it.key == key } }, log::write).run(places, code, onPaired)
     }
 
     fun open(phone: Device) {
         session?.close()
-        session = PhoneSession(phone, identity, settings, pictures, clipboard(log::write), takesKeyboard, findPhone, { book.learn(phone.id, it.addresses) }, log::write)
+        session = LinkSession(phone, identity, settings, pictures, clipboard(log::write), takesKeyboard, findPhone, { book.learn(phone.id, it.addresses) }, log::write)
     }
 
     fun open(mac: Device, password: String, display: DisplayRequest) {
@@ -140,6 +168,7 @@ class AppModel(
 
     suspend fun quit() {
         session?.closeAndWait()
+        withContext(Dispatchers.IO) { sharing.stop() }
     }
 }
 

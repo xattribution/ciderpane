@@ -80,6 +80,10 @@ class KeyboardCapture(
             }
         }
 
+    /** Whether Alt+Tab and Alt+F4 go to the other device too, as they do in full screen on another PC. */
+    @Volatile
+    var takesSwitching = false
+
     // Windows drops a hook that answers slowly, so the work happens on another thread, in order.
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "keyboard").apply { isDaemon = true } }
 
@@ -123,7 +127,7 @@ class KeyboardCapture(
         val isInventedCtrl = vk == 0xA2 && scan == 0x21D
         if ((vk == 0xA2 || vk == 0xA3) && !isInventedCtrl) ctrl = down
         if (!isCapturing || isInventedCtrl || vk == UNASSIGNED || keys.staysWithWindows(vk)) return false
-        if (alt && (vk == VK_TAB || vk == VK_F4)) {
+        if (alt && !takesSwitching && (vk == VK_TAB || vk == VK_F4)) {
             worker.execute {
                 pressed.clear()
                 releaseAll()
@@ -137,7 +141,7 @@ class KeyboardCapture(
         val caps = keyState.GetKeyState(0x14).toInt() and 1 != 0
         worker.execute { deliver(vk, scan, isExtended, caps, down) }
         // Windows has to see Alt itself, or Alt+Tab would no longer work.
-        val isAlt = vk == 0x12 || vk == 0xA4 || vk == 0xA5
+        val isAlt = !takesSwitching && (vk == 0x12 || vk == 0xA4 || vk == 0xA5)
         // Alt pressed alone would open the window's own menu, unless another key came between.
         if (isAlt && down && hook != null) worker.execute { keyState.keybd_event(UNASSIGNED.toByte(), 0, 0, null); keyState.keybd_event(UNASSIGNED.toByte(), 0, 2, null) }
         return !isAlt

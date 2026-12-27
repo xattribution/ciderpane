@@ -23,24 +23,36 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 
+/** The other device's pointer, which this one draws. */
+data class RemotePointer(
+    val shape: Message.Cursor.Shape?,
+    val isVisible: Boolean,
+    /** Where something over there put it, from 0 to 1. */
+    val x: Float,
+    val y: Float,
+    /** Goes up each time that happens. */
+    val moves: Int,
+)
+
 /**
- * A connection to one paired phone that lasts until the user closes it: when it is lost, it is opened again.
+ * A connection to one paired phone, PC or TV that lasts until the user closes it: when it is lost, it is opened again.
  *
- * Input goes to the phone while its screen is on this one, and nowhere otherwise.
+ * Input goes there while its screen is on this one, and nowhere otherwise.
  */
-class PhoneLink(
-    private val phone: Device,
+class DeviceLink(
+    private val device: Device,
     private val identity: Identity,
     private val me: Message.Hello,
-    /** What to ask for, given how near the phone is. */
+    /** What to ask for, given how near the device is. */
     private val request: (Reach) -> Message.Open,
     decoder: (DecoderEvents) -> PictureDecoder,
     private val speaker: Speaker,
-    /** Looks for the phone with this key on the network, for when it is at none of its known addresses. */
+    /** Looks for the device with this key on the network, for when it is at none of its known addresses. */
     private val find: suspend (key: String) -> List<Address> = { emptyList() },
     private val onHello: (Message.Hello) -> Unit = {},
     private val log: (String) -> Unit = {},
@@ -48,7 +60,7 @@ class PhoneLink(
     /** Why a connection ended, in words for the user. */
     private class End(val words: String, val canRetry: Boolean)
 
-    private class EndedByPhone(val end: End) : Exception(end.words)
+    private class EndedThere(val end: End) : Exception(end.words)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow<LinkState>(LinkState.Connecting)
@@ -56,7 +68,7 @@ class PhoneLink(
 
     private val _stream = MutableStateFlow<Message.Stream?>(null)
 
-    /** The shape of the picture. It changes when the phone is folded or turned, and stays while reconnecting. */
+    /** The shape of the picture. It changes when a phone is folded or turned, and stays while reconnecting. */
     val stream: StateFlow<Message.Stream?> = _stream.asStateFlow()
 
     private val _viewer = MutableStateFlow<Viewer?>(null)
@@ -64,12 +76,35 @@ class PhoneLink(
     /** The live connection, or null between connections. */
     val viewer: StateFlow<Viewer?> = _viewer.asStateFlow()
 
+    private val _displays = MutableStateFlow<List<Message.Display>>(emptyList())
+
+    /** The screens it has. */
+    val displays: StateFlow<List<Message.Display>> = _displays.asStateFlow()
+    private val _display = MutableStateFlow(0)
+
+    /** The one that was asked for, or 0 for its main one. */
+    val display: StateFlow<Int> = _display.asStateFlow()
+
+    private val _pointer = MutableStateFlow<RemotePointer?>(null)
+
+    /** Its pointer, if it has one. */
+    val pointer: StateFlow<RemotePointer?> = _pointer.asStateFlow()
+
+    private val _blocked = MutableStateFlow<String?>(null)
+
+    /** Why something over there can't be seen or used for now, in words for the user. */
+    val blocked: StateFlow<String?> = _blocked.asStateFlow()
+
+    private val the = "the ${device.kind.noun}"
+    @Suppress("PropertyName")
+    private val The = "The ${device.kind.noun}"
+
     private val _clipboard = Channel<String>(Channel.CONFLATED)
 
-    /** What is copied on the phone. */
+    /** What is copied on the other device. */
     val clipboard = _clipboard.receiveAsFlow()
 
-    /** Files that the phone sends. */
+    /** Files that the other device sends. */
     class Incoming(val files: Message.Files, val stop: () -> Unit)
 
     /** Takes them in. See [app.ciderpane.link.FileMover]. */
@@ -119,6 +154,27 @@ class PhoneLink(
 
     fun touch(finger: Int, phase: Message.Touch.Phase, x: Float, y: Float) = send { Message.Touch(it, finger, phase, x, y) }
 
+    /** Where the mouse is, from 0 to 1, with all [buttons] that are held: see [Message.Pointer]. */
+    fun pointer(x: Float, y: Float, buttons: Int) = send { Message.Pointer(it, false, buttons, x, y) }
+
+    /** How far the mouse went, in pixels of the picture. */
+    fun pointerBy(dx: Float, dy: Float, buttons: Int) = send { Message.Pointer(it, true, buttons, dx, dy) }
+
+    /** Letters that needn't be on a keyboard. */
+    fun text(text: String) = send { Message.Text(text) }
+
+    /** Shows another of its screens. */
+    fun show(display: Int) {
+        if (_display.value == display) return
+        _display.value = display
+        ask()
+    }
+
+    /** Asks for the picture again, for when what was asked for has changed. */
+    fun ask() {
+        connected?.let { it.send(request(it.address.reach).copy(display = _display.value)) }
+    }
+
     fun scroll(x: Float, y: Float, dx: Float, dy: Float) = send { Message.Scroll(it, x, y, dx, dy) }
 
     fun key(usage: Int, isDown: Boolean, modifiers: Int) = send { Message.Key(usage, isDown, modifiers) }
@@ -127,10 +183,10 @@ class PhoneLink(
 
     fun copy(text: String) = send { Message.Clipboard(text) }
 
-    /** Sends files, and returns once the phone has them all. Throws [FilesFailed]. */
+    /** Sends files, and returns once the other device has them all. Throws [FilesFailed]. */
     suspend fun send(files: List<FileToSend>, use: Message.Files.Use, progress: (Long) -> Unit = {}) {
-        val viewer = _viewer.value ?: throw FilesFailed("The phone isn't connected.")
-        if ("files" !in viewer.host.abilities) throw FilesFailed("Update Ciderpane on the phone to send files to it.")
+        val viewer = _viewer.value ?: throw FilesFailed("$The isn't connected.")
+        if ("files" !in viewer.host.abilities) throw FilesFailed("Update Ciderpane on $the to send files to it.")
         runInterruptible(Dispatchers.IO) { viewer.files.send(files, use, progress) }
     }
 
@@ -148,7 +204,7 @@ class PhoneLink(
             var liveSince: TimeMark? = null
             val end = attempt { liveSince = TimeSource.Monotonic.markNow() }
             val pause = retries.next(end.canRetry, liveSince?.elapsedNow(), started.elapsedNow())
-            log("phone session ended: ${end.words} ${pause?.let { "trying again in $it" } ?: "not trying again"}")
+            log("session ended: ${end.words} ${pause?.let { "trying again in $it" } ?: "not trying again"}")
             if (pause == null) {
                 _state.value = LinkState.Ended(null, needsPassword = false, end.words)
                 return
@@ -160,16 +216,16 @@ class PhoneLink(
 
     private suspend fun attempt(onLive: () -> Unit): End {
         val viewer = try {
-            connect() ?: return End(NO_ANSWER, canRetry = true)
+            connect() ?: return End(noAnswer, canRetry = true)
         } catch (_: WrongDevice) {
-            return End("Another device answered at this phone's address.", canRetry = true)
+            return End("Another device answered at this ${device.kind.noun}'s address.", canRetry = true)
         }
         if (viewer.host.paired != true) {
             viewer.close()
-            return End("This phone doesn't know this computer anymore. Add it again to pair them.", canRetry = false)
+            return End("This ${device.kind.noun} doesn't know this device anymore. Add it again to pair them.", canRetry = false)
         }
         try {
-            log("found the phone at its ${viewer.address.reach} address")
+            log("found it at its ${viewer.address.reach} address")
             onHello(viewer.host)
             if (_state.value !is LinkState.Reconnecting) _state.value = LinkState.StartingPicture
             decoder.restart()
@@ -186,15 +242,16 @@ class PhoneLink(
             }
             connected = viewer
             viewer.files.receiver = { files -> receiver(Incoming(files) { viewer.files.stopReceiving(files.id) }) }
-            viewer.send(request(viewer.address.reach))
+            _blocked.value = null
+            ask()
             viewer.receiveEach(::receive)
         } catch (failure: CancellationException) {
             throw failure
-        } catch (ended: EndedByPhone) {
+        } catch (ended: EndedThere) {
             return ended.end
         } catch (failure: Exception) {
-            log("lost the phone: $failure")
-            return End("The connection to the phone was lost.", canRetry = true)
+            log("lost it: $failure")
+            return End("The connection to $the was lost.", canRetry = true)
         } finally {
             onPicture = {}
             connected = null
@@ -205,7 +262,7 @@ class PhoneLink(
 
     /** At the addresses it is known by, or else wherever the network says it is. */
     private suspend fun connect(): Viewer? {
-        val key = checkNotNull(phone.key) { "a phone without its key" }
+        val key = checkNotNull(device.key) { "a device without its key" }
         var wrong: WrongDevice? = null
         suspend fun at(addresses: List<Address>): Viewer? = if (addresses.isEmpty()) null else withTimeoutOrNull(CONNECT_MS) {
             try {
@@ -216,11 +273,11 @@ class PhoneLink(
                 wrong = failure
                 null
             } catch (failure: Exception) {
-                log("no phone there: $failure")
+                log("nothing there: $failure")
                 null
             }
         }
-        val known = (phone.addresses + phone.learned).distinct()
+        val known = (device.addresses + device.learned).distinct()
         return at(known) ?: at(find(key) - known.toSet()) ?: wrong?.let { throw it }
     }
 
@@ -234,12 +291,21 @@ class PhoneLink(
             is Message.Picture -> show(message)
             is Message.Sound -> speaker.play(message.data, (message.timeUs * SAMPLES_PER_SECOND / 1_000_000).toUInt())
             is Message.Clipboard -> _clipboard.trySend(message.text)
-            is Message.Notice -> throw EndedByPhone(
+            is Message.Displays -> _displays.value = message.displays
+            is Message.Cursor -> if (message.stream == _stream.value?.number) _pointer.update { before ->
+                val x = message.x
+                val y = message.y
+                RemotePointer(
+                    message.shape ?: before?.shape, message.isVisible, x ?: before?.x ?: 0.5f, y ?: before?.y ?: 0.5f,
+                    (before?.moves ?: 0) + if (x != null && y != null) 1 else 0,
+                )
+            }
+            is Message.Notice -> if (message.notice == Message.Notice.BLOCKED) _blocked.value = message.detail else if (message.notice == Message.Notice.UNBLOCKED) _blocked.value = null else throw EndedThere(
                 when (message.notice) {
-                    Message.Notice.TAKEN_OVER -> End("${message.detail ?: "Another device"} is viewing this phone now.", canRetry = false)
-                    Message.Notice.STOPPED -> End("The phone ended the connection.", canRetry = false)
-                    Message.Notice.REMOVED -> End("This computer was removed on the phone. Add the phone again to pair them.", canRetry = false)
-                    Message.Notice.CANNOT_SHARE -> End(message.detail ?: "The phone can't share its screen now.", canRetry = true)
+                    Message.Notice.TAKEN_OVER -> End("${message.detail ?: "Another device"} is viewing this ${device.kind.noun} now.", canRetry = false)
+                    Message.Notice.STOPPED -> End("$The ended the connection.", canRetry = false)
+                    Message.Notice.REMOVED -> End("This device was removed on $the. Add $the again to pair them.", canRetry = false)
+                    Message.Notice.CANNOT_SHARE -> End(message.detail ?: "$The can't share its screen now.", canRetry = true)
                     else -> return
                 },
             )
@@ -272,9 +338,10 @@ class PhoneLink(
         connected?.send(Message.Keyframe)
     }
 
+    private val noAnswer = "$The didn't answer. Check that it's on and that “Share this ${device.kind.noun}” is turned on in Ciderpane there."
+
     private companion object {
         const val CONNECT_MS = 8_000L
         const val SAMPLES_PER_SECOND = 48_000
-        const val NO_ANSWER = "The phone didn't answer. Check that it's on and that “Share this phone” is turned on in Ciderpane there."
     }
 }

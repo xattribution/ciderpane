@@ -36,6 +36,7 @@ class HevcDecoder(
     private var context: AVCodecContext? = null
     private var device: AVBufferRef? = null
     private var hardwareFailures = 0
+    private var shownAt = 0L
 
     /** Whether pictures come from the graphics card. Known once the first one is out. */
     @Volatile
@@ -163,6 +164,13 @@ class HevcDecoder(
             try {
                 // A picture with a missing reference decodes to garbage without an error.
                 if (decoded.decode_error_flags() != 0) throw FfmpegException("picture", decoded.decode_error_flags())
+                // Getting it off the graphics card takes longer than decoding it. With a newer one waiting, that would only be delay.
+                val now = System.nanoTime()
+                if (now - shownAt < LONGEST_SKIP_NS && synchronized(lock) { queue.isNotEmpty() }) {
+                    events.decoded(decoded.pts())
+                    continue
+                }
+                shownAt = now
                 val inMemory = if (decoded.format() == AV_PIX_FMT_D3D11) {
                     check("av_hwframe_transfer_data", av_hwframe_transfer_data(downloaded, decoded, 0))
                     isHardware = true
@@ -202,6 +210,7 @@ class HevcDecoder(
 
     private companion object {
         const val MAX_QUEUED = 8
+        const val LONGEST_SKIP_NS = 30_000_000L
         const val MAX_HARDWARE_FAILURES = 2
     }
 }

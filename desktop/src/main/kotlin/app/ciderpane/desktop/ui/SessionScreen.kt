@@ -50,10 +50,11 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.ciderpane.core.Icon
+import app.ciderpane.core.Kind
 import app.ciderpane.core.LinkState
 import app.ciderpane.core.fitDisplay
 import app.ciderpane.desktop.MacSession
-import app.ciderpane.desktop.PhoneSession
+import app.ciderpane.desktop.LinkSession
 import app.ciderpane.desktop.Session
 import app.ciderpane.desktop.Settings
 import dev.sebastiano.geppetto.ard.core.CursorState
@@ -85,7 +86,7 @@ fun SessionScreen(
             val isLive = state is LinkState.Live
             when (session) {
                 is MacSession -> Picture(session, isLive, bar.takeIf { isFullScreen })
-                is PhoneSession -> PhonePicture(session, isLive, bar.takeIf { isFullScreen })
+                is LinkSession -> if (session.device.kind == Kind.Pc) PcPicture(session, isLive, bar.takeIf { isFullScreen }) else PhonePicture(session, isLive, bar.takeIf { isFullScreen })
             }
             if (isFullScreen) FullScreenBar(session, settings, bar, isNeeded = state is LinkState.Ended, onFullScreen, onMinimize, onLeave)
             val transfers by session.transfers.items.collectAsState()
@@ -102,8 +103,8 @@ private fun Bar(session: Session, settings: Settings, onFullScreen: () -> Unit, 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // A phone's own Back is on this bar too.
-        IconButton(if (session is PhoneSession) Icon.Close else Icon.Back, "Disconnect", onLeave)
+        // A phone's or TV's own Back is on this bar too.
+        IconButton(if (session is LinkSession && session.device.kind != Kind.Pc) Icon.Close else Icon.Back, "Disconnect", onLeave)
         Spacer(Modifier.weight(1f))
         Choices(session, settings)
         IconButton(Icon.FullScreen, "Full screen (Ctrl+Alt+Enter)", onFullScreen)
@@ -112,7 +113,7 @@ private fun Bar(session: Session, settings: Settings, onFullScreen: () -> Unit, 
 
 @Composable
 internal fun Choices(session: Session, settings: Settings) {
-    if (session is PhoneSession) PhoneButtons(session)
+    if (session is LinkSession) LinkButtons(session)
     if (session is MacSession) IconButton(if (settings.ctrlIsCommand) Icon.Command else Icon.Control, if (settings.ctrlIsCommand) "Ctrl is Command" else "Ctrl is Control", session::toggleCtrlIsCommand)
     IconButton(if (settings.playsSound) Icon.Sound else Icon.Muted, if (settings.playsSound) "Mute" else "Unmute", session::toggleSound)
 }

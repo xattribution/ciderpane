@@ -24,12 +24,21 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
 @Serializable
-enum class Kind(val usualPort: Int) {
-    @SerialName("mac") Mac(5900),
-    @SerialName("phone") Phone(47665),
+enum class Kind(val usualPort: Int, /** In a sentence. */ val noun: String, /** In the link's own words. */ val word: String) {
+    @SerialName("mac") Mac(5900, "Mac", "mac"),
+    @SerialName("phone") Phone(47665, "phone", "phone"),
+    @SerialName("pc") Pc(47665, "PC", "pc"),
+    @SerialName("tv") Tv(47665, "TV", "tv");
+
+    /** Whether it runs Ciderpane itself, and so speaks the link. */
+    val isLinked get() = this != Mac
+
+    companion object {
+        fun of(word: String) = entries.find { it.word == word } ?: Phone
+    }
 }
 
-/** A Mac or phone that is saved. */
+/** A Mac, phone, PC or TV that is saved. */
 @Serializable
 data class Device(
     val id: String = UUID.randomUUID().toString(),
@@ -42,9 +51,9 @@ data class Device(
     val sealedPassword: String? = null,
     /** Set once this Mac proved who it is. From then on anything weaker is refused, at every address, before the password is sent. */
     val hasProvedItself: Boolean = false,
-    /** Who a phone is: the hash of its key, from pairing. An address is only a place to look for it. */
+    /** Who a device with Ciderpane is: the hash of its key, from pairing. An address is only a place to look for it. */
     val key: String? = null,
-    /** Where a phone last said it can be found, beside the [addresses] the user knows of. */
+    /** Where such a device last said it can be found, beside the [addresses] the user knows of. */
     val learned: List<Address> = emptyList(),
 ) {
     /** This device as filled in on a form, with what was typed for its [addresses]. */
@@ -75,16 +84,16 @@ class DeviceBook(private val file: File, private val secrets: SecretBox) {
         if (!device.hasProvedItself) put(device.copy(hasProvedItself = true))
     }
 
-    /** Keeps where the phone says it can be found from now on. */
+    /** Keeps where the device says it can be found from now on. */
     fun learn(id: String, addresses: List<Address>) {
         val device = _devices.value.find { it.id == id } ?: return
         if (addresses.isNotEmpty() && device.learned != addresses) put(device.copy(learned = addresses))
     }
 
-    /** Adds a phone that was just paired. One that was here before keeps its name and addresses. */
-    fun addPaired(phone: Device): Device {
-        val before = _devices.value.find { it.key == phone.key }
-        return (before?.copy(addresses = (phone.addresses + before.addresses).distinct().nearestFirst()) ?: phone).also(::put)
+    /** Adds a device that was just paired. One that was here before keeps its name and addresses. */
+    fun addPaired(device: Device): Device {
+        val before = _devices.value.find { it.key == device.key }
+        return (before?.copy(kind = device.kind, addresses = (device.addresses + before.addresses).distinct().nearestFirst()) ?: device).also(::put)
     }
 
     @Synchronized

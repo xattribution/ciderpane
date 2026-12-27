@@ -47,6 +47,17 @@ FunctionEnd
 ; A running program can't be written to. Asks this one's window to close, which gives the Mac its own screen back, and ends it if it hasn't after eight seconds.
 ; Only the window: Java's launcher waits in a second process of the same name, and shows an error when that is asked to close.
 !macro CLOSE un
+; Ciderpane goes on without its window while it shares this PC, and quits when this is set.
+Function ${un}AskToQuit
+	System::Call 'kernel32::OpenEventW(i 2, i 0, w "Local\CiderpaneQuit") p .r2'
+	${If} $2 P<> 0
+		System::Call 'kernel32::SetEvent(p r2)'
+		System::Call 'kernel32::CloseHandle(p r2)'
+	${Else}
+		Call ${un}CloseWindow
+	${EndIf}
+FunctionEnd
+
 Function ${un}CloseWindow
 	StrCpy $2 0
 	${Do}
@@ -80,7 +91,7 @@ Function ${un}CloseCiderpane
 			Return
 		${EndIf}
 		${If} $1 = 0
-			Call ${un}CloseWindow
+			Call ${un}AskToQuit
 		${ElseIf} $1 = 32
 			nsExec::Exec 'taskkill /F /IM Ciderpane.exe'
 			Pop $0
@@ -135,6 +146,7 @@ Section "un.${NAME}"
 	Delete "$SMPROGRAMS\${NAME}.lnk"
 	Delete "$DESKTOP\${NAME}.lnk"
 	DeleteRegKey HKCU "${KEY}"
+	DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${NAME}"
 SectionEnd
 
 ; Off unless asked for, also when nothing is shown.

@@ -62,6 +62,11 @@ abstract class Session(val device: Device, protected val settings: Settings, pri
         keyboard?.isCapturing = on
     }
 
+    /** In full screen another PC gets the keys that switch between programs, too. */
+    fun takeSwitching(on: Boolean) {
+        keyboard?.takesSwitching = on
+    }
+
     fun toggleSound() {
         settings.playsSound = !settings.playsSound
         speaker.isMuted = !settings.playsSound

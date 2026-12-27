@@ -88,6 +88,9 @@ class ClipboardBridge(
         }
     }
 
+    /** Puts a picture that was copied on the other device on the clipboard of Windows. */
+    suspend fun offerPicture(bytes: ByteArray) = guarded { take(Clip(null, withContext(Dispatchers.IO) { png(ImageIO.read(ByteArrayInputStream(bytes)) ?: throw java.io.IOException("not a picture")) }.asList())) }
+
     /** Runs until canceled, for as long as [session] is live. */
     suspend fun run(session: HighPerformanceSession) = run({ toMac(session, it) }) { session.pasteboardChanges.collect { guarded { fromMac(session) } } }
 

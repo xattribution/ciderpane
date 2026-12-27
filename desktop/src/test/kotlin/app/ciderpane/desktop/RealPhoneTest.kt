@@ -39,7 +39,7 @@ class RealPhoneTest {
     private val identity by lazy { Identity.create() }
     private val board = Clipboard("test")
     private var copies = 0
-    private lateinit var session: PhoneSession
+    private lateinit var session: LinkSession
     private val log = java.util.Collections.synchronizedList(ArrayList<String>())
 
     private fun run(vararg command: String): String {
@@ -74,12 +74,12 @@ class RealPhoneTest {
 
     private fun open(port: Int = PORT) {
         val phone = Device(kind = Kind.Phone, name = "Fold", addresses = listOf(Address("127.0.0.1", port)), key = phoneKey())
-        session = PhoneSession(phone, identity, Settings(File(folder, "s"), File(folder, "Downloads")), LastPictures(folder, Plain), ClipboardBridge(board, { copies }, log::add), false, { emptyList() }, {}, { log += "${System.currentTimeMillis() % 100000} $it" })
+        session = LinkSession(phone, identity, Settings(File(folder, "s"), File(folder, "Downloads")), LastPictures(folder, Plain), ClipboardBridge(board, { copies }, log::add), false, { emptyList() }, {}, { log += "${System.currentTimeMillis() % 100000} $it" })
         until("the picture", 20_000) { session.state.value is LinkState.Live }
     }
 
     private fun phoneKey(): String = kotlinx.coroutines.runBlocking {
-        val found = app.ciderpane.link.Viewer.connect(listOf(Address("127.0.0.1", PORT)), identity, PhoneSession.thisPc(), null)
+        val found = app.ciderpane.link.Viewer.connect(listOf(Address("127.0.0.1", PORT)), identity, LinkSession.thisPc(), null)
         found.hostKey.also { found.close() }
     }
 
@@ -234,7 +234,7 @@ class RealPhoneTest {
         val pcm = java.io.ByteArrayOutputStream()
         val sizes = java.util.TreeMap<Int, Int>()
         kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-            val viewer = app.ciderpane.link.Viewer.connect(listOf(Address("127.0.0.1", PORT)), identity, PhoneSession.thisPc(), phoneKey())
+            val viewer = app.ciderpane.link.Viewer.connect(listOf(Address("127.0.0.1", PORT)), identity, LinkSession.thisPc(), phoneKey())
             viewer.send(Message.Open(fps = 60, mbps = 10, keyboard = true))
             var isAsked = false
             app.ciderpane.desktop.media.SoundDecoder(app.ciderpane.desktop.media.SoundFormat.Opus).use { decoder ->
@@ -352,23 +352,23 @@ class RealPhoneTest {
         Thread.sleep(1500)
         if ("Can see and control it" !in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml")) press("Share this phone")
         Thread.sleep(1000)
-        val pairing = app.ciderpane.core.PhonePairing(listOf(Address("127.0.0.1", PORT)), identity, PhoneSession.thisPc(), log::add)
-        waitFor("the digits here") { pairing.state.value is app.ciderpane.core.PhonePairing.State.Compare }
+        val pairing = app.ciderpane.core.DevicePairing(listOf(Address("127.0.0.1", PORT)), identity, LinkSession.thisPc(), log::add)
+        waitFor("the digits here") { pairing.state.value is app.ciderpane.core.DevicePairing.State.Compare }
         Thread.sleep(1000)
         shell("screencap -d ${shell("dumpsys SurfaceFlinger --display-id | grep -oE '^Display [0-9]+' | grep -oE '[0-9]+' | tail -1")} -p /sdcard/s.png")
         run("pull", "/sdcard/s.png", File(output, "pairing.png").path)
-        val digits = (pairing.state.value as app.ciderpane.core.PhonePairing.State.Compare).digits
+        val digits = (pairing.state.value as app.ciderpane.core.DevicePairing.State.Compare).digits
         assertTrue(digits.take(3) + " " + digits.drop(3) in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"), "$digits is on the phone")
         press("Allow")
         pairing.confirm()
-        waitFor("both agreeing") { pairing.state.value is app.ciderpane.core.PhonePairing.State.Paired }
-        val phone = (pairing.state.value as app.ciderpane.core.PhonePairing.State.Paired).phone
+        waitFor("both agreeing") { pairing.state.value is app.ciderpane.core.DevicePairing.State.Paired }
+        val phone = (pairing.state.value as app.ciderpane.core.DevicePairing.State.Paired).device
         assertEquals(phoneKey(), phone.key)
         open()
         Thread.sleep(500)
         assertTrue("Viewing now" in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"))
         shoot("viewing")
-        press("Remove ${PhoneSession.thisPc().name}")
+        press("Remove ${LinkSession.thisPc().name}")
         waitFor("being removed") { session.state.value is LinkState.Ended }
         shell("cmd device_state state reset")
     }
@@ -393,8 +393,8 @@ class RealPhoneTest {
     private fun waitingAtPhone(pin: PinBook, code: String?, act: () -> Unit): Device {
         var paired: Device? = null
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
-        val waiting = app.ciderpane.core.PhoneWaiting(identity, { PhoneSession.thisPc().copy(pin = pin.state.value == PinBook.State.On) }, pin, { false }, log::add)
-        val job = scope.launch { waiting.run({ listOf(app.ciderpane.core.PhonePlace(listOf(Address("127.0.0.1", PORT)), null)) }, { code }) { paired = it } }
+        val waiting = app.ciderpane.core.DeviceWaiting(identity, { LinkSession.thisPc().copy(pin = pin.state.value == PinBook.State.On) }, pin, { false }, log::add)
+        val job = scope.launch { waiting.run({ listOf(app.ciderpane.core.DevicePlace(listOf(Address("127.0.0.1", PORT)), null)) }, { code }) { paired = it } }
         try {
             act()
             waitFor("the pairing") { paired != null }
@@ -419,7 +419,7 @@ class RealPhoneTest {
         assertEquals(phoneKey(), phone.key)
         Thread.sleep(500)
         shootPhone("scanned")
-        assertTrue("Remove ${PhoneSession.thisPc().name}" in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"))
+        assertTrue("Remove ${LinkSession.thisPc().name}" in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"))
         open()
     }
 
@@ -432,22 +432,22 @@ class RealPhoneTest {
         shell("input text 4821")
         shootPhone("pin")
         press("Save")
-        val pairing = app.ciderpane.core.PhonePairing(listOf(Address("127.0.0.1", PORT)), identity, PhoneSession.thisPc(), log::add)
-        waitFor("being asked for the PIN") { pairing.state.value is app.ciderpane.core.PhonePairing.State.NeedsPin }
+        val pairing = app.ciderpane.core.DevicePairing(listOf(Address("127.0.0.1", PORT)), identity, LinkSession.thisPc(), log::add)
+        waitFor("being asked for the PIN") { pairing.state.value is app.ciderpane.core.DevicePairing.State.NeedsPin }
         pairing.enter("4822")
-        waitFor("a refusal") { (pairing.state.value as? app.ciderpane.core.PhonePairing.State.NeedsPin)?.problem != null }
+        waitFor("a refusal") { (pairing.state.value as? app.ciderpane.core.DevicePairing.State.NeedsPin)?.problem != null }
         pairing.enter("4821")
-        waitFor("the phone's PIN") { pairing.state.value is app.ciderpane.core.PhonePairing.State.Paired }
+        waitFor("the phone's PIN") { pairing.state.value is app.ciderpane.core.DevicePairing.State.Paired }
         Thread.sleep(700)
         shootPhone("let-in")
-        press("Remove ${PhoneSession.thisPc().name}")
+        press("Remove ${LinkSession.thisPc().name}")
 
         val mine = PinBook(File(folder, "pin"), { it }, { it }).apply { set("9076") }
         val phone = waitingAtPhone(mine, null) {
             press("Add a computer")
             Thread.sleep(1500)
             shootPhone("waiting")
-            press(PhoneSession.thisPc().name)
+            press(LinkSession.thisPc().name)
             Thread.sleep(700)
             press("PIN of this computer")
             shell("input text 9076")

@@ -35,8 +35,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * A Mac or phone, and every host it answers at, nearest first. [address] is where it is on this network, if that is
- * known, and [id] what a phone says it is, which only pairing proves.
+ * A Mac, or a device with Ciderpane, and every host it answers at, nearest first. [address] is where it is on this network, if that is
+ * known, and [id] what a device with Ciderpane says it is, which only pairing proves.
  */
 data class FoundDevice(val name: String, val hosts: List<String>, val address: String? = null, val id: String? = null) {
     constructor(name: String, host: String, address: String? = null) : this(name, listOf(host), address)
@@ -44,19 +44,19 @@ data class FoundDevice(val name: String, val hosts: List<String>, val address: S
 
 /** Finds devices that share their screen: on this network, and among the user's own Tailscale devices. */
 object DeviceFinder {
-    suspend fun find(kind: Kind): List<FoundDevice> = if (kind == Kind.Mac) findMacs() else findPhones()
+    suspend fun find(kind: Kind): List<FoundDevice> = if (kind.isLinked) findLinked() else findMacs()
 
-    private suspend fun findPhones(): List<FoundDevice> = coroutineScope {
-        val nearby = async { runCatching { nearbyPhones() }.getOrDefault(emptyList()) }
+    private suspend fun findLinked(): List<FoundDevice> = coroutineScope {
+        val nearby = async { runCatching { nearbyLinked() }.getOrDefault(emptyList()) }
         val tailscale = async {
-            runCatching { tailscale("android").map { async { it.takeIf { answers(it.hosts.first(), Kind.Phone.usualPort) } } }.awaitAll().filterNotNull() }.getOrDefault(emptyList())
+            runCatching { tailscale("android", "windows").map { async { it.takeIf { answers(it.hosts.first(), Kind.Phone.usualPort) } } }.awaitAll().filterNotNull() }.getOrDefault(emptyList())
         }
         merge(tailscale.await(), nearby.await())
     }
 
-    /** Where the phone with this [id] is on this network now. */
+    /** Where the device with this [id] is on this network now. */
     suspend fun addressesOf(id: String): List<Address> =
-        runCatching { nearbyPhones() }.getOrDefault(emptyList()).filter { it.id == id }.flatMap { it.hosts }.mapNotNull { Address.parse(it, Kind.Phone.usualPort) }
+        runCatching { nearbyLinked() }.getOrDefault(emptyList()).filter { it.id == id }.flatMap { it.hosts }.mapNotNull { Address.parse(it, Kind.Phone.usualPort) }
 
     private suspend fun answers(host: String, port: Int) = withContext(Dispatchers.IO) {
         runCatching { Socket().use { it.connect(InetSocketAddress(host, port), 800) } }.isSuccess
@@ -76,13 +76,13 @@ object DeviceFinder {
         return named + nearby.filter { mac -> tailscale.none { same(it, mac) } }
     }
 
-    private suspend fun tailscale(system: String): List<FoundDevice> = withContext(Dispatchers.IO) {
+    private suspend fun tailscale(vararg systems: String): List<FoundDevice> = withContext(Dispatchers.IO) {
         val program = File(System.getenv("ProgramFiles") ?: "C:/Program Files", "Tailscale/tailscale.exe")
         if (!program.exists()) return@withContext emptyList()
         val process = ProcessBuilder(program.path, "status", "--json").redirectErrorStream(false).start()
         val text = process.inputStream.bufferedReader().readText()
         process.waitFor(3, TimeUnit.SECONDS)
-        parseTailscale(text, system)
+        systems.flatMap { parseTailscale(text, it) }
     }
 
     internal fun parseTailscale(text: String, system: String = "macOS"): List<FoundDevice> {
@@ -138,8 +138,8 @@ object DeviceFinder {
     /** What a service says about itself. */
     internal class Service(val address: String?, val port: Int, val properties: Map<String, String>)
 
-    private suspend fun nearbyPhones(): List<FoundDevice> = coroutineScope {
-        browse(PHONES).keys.map { name -> async { name to withTimeoutOrNull(1500) { resolve("$name.$PHONES") } } }.awaitAll().mapNotNull { (name, service) ->
+    private suspend fun nearbyLinked(): List<FoundDevice> = coroutineScope {
+        browse(LINKED).keys.map { name -> async { name to withTimeoutOrNull(1500) { resolve("$name.$LINKED") } } }.awaitAll().mapNotNull { (name, service) ->
             val address = service?.address ?: return@mapNotNull null
             FoundDevice(service.properties["name"] ?: name, Address(address, service.port).text(Kind.Phone.usualPort), address).copy(id = service.properties["id"])
         }.distinctBy { it.id ?: it.name }
@@ -233,7 +233,7 @@ object DeviceFinder {
         return names.map { it.substringBefore(".$service") to target }
     }
 
-    private const val PHONES = "_ciderpane._tcp.local"
+    private const val LINKED = "_ciderpane._tcp.local"
     private const val DNS_REQUEST_PENDING = 9506
     private const val DNS_TYPE_PTR = 12
     private const val DNS_TYPE_SRV = 33

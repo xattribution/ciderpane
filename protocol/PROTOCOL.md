@@ -91,9 +91,9 @@ A paired viewer may pair again, as one that has forgotten the host would. The ho
 | 1 | hello | both | 64 Ki | JSON: `version`, `name`, `kind` (`phone`, `tablet`, `tv`, `pc`, `mac`), `abilities`, `transports`, `addresses` (`host`, `port`), `paired`, `pin` |
 | 2 | pair | both | 64 Ki | JSON: `step`, `number`, `method`, `left` |
 | 3 | displays | H | 64 Ki | JSON: `displays`, each with `id`, `name`, `width`, `height`, `density`, `virtual` |
-| 4 | open | V | 64 Ki | JSON: `display`, `size` (longest side in pixels, 0 for all), `codecs` (best first), `fps`, `mbps`, `sound`, `keyboard` (the viewer has real keys, so the host needn't show its own) |
+| 4 | open | V | 64 Ki | JSON: `display`, `size` (longest side in pixels, 0 for all), `codecs` (what the viewer can show, best first: `h265`, `h265-444`), `fps`, `mbps`, `sound`, `keyboard` (the viewer has real keys, so the host needn't show its own) |
 | 5 | close | V | 0 | Stop showing |
-| 6 | stream | H | 64 Ki | JSON: `number`, `codec` (`h265`), `width`, `height` |
+| 6 | stream | H | 64 Ki | JSON: `number`, `codec` (one of those asked for; `h265` always works), `width`, `height` |
 | 7 | picture | H | 16 Mi | u32 stream, u32 sequence, u64 capture time in µs, u8 flags (1 = keyframe), then Annex B |
 | 8 | keyframe | V | 0 | Send a keyframe |
 | 9 | sound | H | 64 Ki | u64 time in µs, then one Opus packet, 48 kHz stereo |
@@ -117,6 +117,8 @@ A paired viewer may pair again, as one that has forgotten the host would. The ho
 **Places.** `x` and `y` go from 0 to 1, left to right and top to bottom of the picture. Input that names an older stream is dropped: after a fold it would land in the wrong place.
 
 **Pointer.** For hosts with the ability `pointer`, which are PCs. Each message says everything: where the mouse is and which buttons are held, so a repeated or late one does no harm. A `move` says how far it went instead, in pixels of the picture, up to 16384 each way. That is for games, which hide the pointer and turn with the mouse.
+
+**Color.** `h265` has one color for every four pixels, which video doesn't mind but small colored letters do. `h265-444` has one for each. A viewer asks for it only when it has tried that it can show it at that size.
 
 **Cursor.** The host's pointer is never in the picture. The viewer draws it where its own mouse is, at once, and hides its own. The host sends a shape when it changes (up to 256 × 256, straight alpha, `scale` picture pixels for each of its pixels) and a place only when something other than the viewer moved the pointer. The viewer keeps the last shape across streams. A host sends all three with each new stream.
 

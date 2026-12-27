@@ -34,7 +34,7 @@ internal fun phoneWindow(phoneWidth: Int, phoneHeight: Int, scale: Float, roomWi
 /** Gives the window the shape of the phone while one is on it, and its own shape back afterwards. */
 @Composable
 @OptIn(ExperimentalCoroutinesApi::class)
-internal fun PhoneShape(session: PhoneSession?, window: WindowState) {
+internal fun PhoneShape(session: LinkSession?, window: WindowState) {
     // Trying again makes a new session with the same phone.
     val current by rememberUpdatedState(session)
     LaunchedEffect(session?.device?.id) {

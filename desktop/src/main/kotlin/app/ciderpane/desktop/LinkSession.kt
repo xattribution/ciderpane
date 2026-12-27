@@ -1,7 +1,8 @@
 package app.ciderpane.desktop
 
 import app.ciderpane.core.Device
-import app.ciderpane.core.PhoneLink
+import app.ciderpane.core.DeviceLink
+import app.ciderpane.core.Kind
 import app.ciderpane.desktop.media.HevcDecoder
 import app.ciderpane.desktop.media.SoundFormat
 import app.ciderpane.desktop.windows.ClipboardBridge
@@ -14,14 +15,15 @@ import app.ciderpane.link.Message
 import app.ciderpane.link.Message.Files.Use
 import app.ciderpane.link.Message.Touch.Phase
 import app.ciderpane.link.Reach
+import java.awt.DisplayMode
 import java.awt.GraphicsEnvironment
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
-/** One phone on this PC's screen. The mouse is a finger, and the keyboard is one that is plugged into the phone. */
-class PhoneSession(
+/** One phone, PC or TV on this PC's screen. The keyboard is one that is plugged into it, and the mouse is a finger or, on a PC, a mouse. */
+class LinkSession(
     device: Device,
     identity: Identity,
     settings: Settings,
@@ -32,19 +34,27 @@ class PhoneSession(
     onHello: (Message.Hello) -> Unit,
     log: (String) -> Unit,
 ) : Session(device, settings, pictures, SoundFormat.Opus, clipboard, log) {
-    private val link = PhoneLink(
+    private val link = DeviceLink(
         device, identity, thisPc(),
-        request = { reach -> Message.Open(fps = framesPerSecond(), mbps = if (reach == Reach.Local) 24 else 10, keyboard = true) },
+        request = { reach ->
+            if (device.kind == Kind.Pc) Message.Open(size = longestSide(), fps = framesPerSecond(144), mbps = if (reach == Reach.Local) 70 else 20, keyboard = true)
+            else Message.Open(fps = framesPerSecond(120), mbps = if (reach == Reach.Local) 24 else 10, keyboard = true)
+        },
         decoder = { events -> HevcDecoder(events, surface, log = log) },
         speaker = speaker, find = find, onHello = onHello, log = log,
     )
 
     override val state get() = link.state
 
-    /** The shape of the phone's screen, which changes when it is folded or turned. */
+    /** The shape of the other screen, which changes when it is folded or turned. */
     val stream get() = link.stream
 
-    // Which keys are down on the phone. Only on the keyboard's thread, but for the modifiers.
+    val displays get() = link.displays
+    val display get() = link.display
+    val pointer get() = link.pointer
+    val blocked get() = link.blocked
+
+    // Which keys are down there. Only on the keyboard's thread, but for the modifiers.
     private val held = LinkedHashSet<Int>()
 
     @Volatile
@@ -85,7 +95,7 @@ class PhoneSession(
     /** The V of a paste that brings files along first, and so isn't pressed yet. */
     private var isPasting = false
 
-    /** Presses Ctrl+V on the phone, whatever is held down by then. */
+    /** Presses Ctrl+V there, whatever is held down by then. */
     private fun pressPaste() {
         val before = modifiers
         val withCtrl = if (before and CTRL == 0) before or 1 else before
@@ -121,7 +131,22 @@ class PhoneSession(
         (0..7).filter { modifiers and (1 shl it) != 0 }.forEach { key(0xE0 + it, false) }
     }
 
-    // The mouse. With Ctrl held it is two fingers, for zooming: the second one mirrors the first around the middle.
+    /** Shows the next of its screens. */
+    fun nextDisplay() {
+        val all = displays.value.ifEmpty { return }
+        link.show(all[(shownDisplay(all) + 1) % all.size].id)
+    }
+
+    /** Which of [all] is on this screen. Until one is asked for, it is the first. */
+    fun shownDisplay(all: List<Message.Display>) = all.indexOfFirst { it.id == display.value }.coerceAtLeast(0)
+
+    // The mouse as a mouse
+
+    fun movePointer(x: Float, y: Float, buttons: Int) = link.pointer(x, y, buttons)
+
+    fun movePointerBy(dx: Float, dy: Float, buttons: Int) = link.pointerBy(dx, dy, buttons)
+
+    // The mouse as a finger. With Ctrl held it is two, for zooming: the second one mirrors the first around the middle.
 
     private var isPressed = false
     private var isPinching = false
@@ -165,8 +190,12 @@ class PhoneSession(
 
         fun thisPc() = Message.Hello(name = System.getenv("COMPUTERNAME") ?: "Windows PC", kind = "pc", abilities = listOf("files"))
 
-        /** As many as this PC's screen can show. */
-        private fun framesPerSecond() =
-            runCatching { GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.displayMode.refreshRate }.getOrDefault(60).coerceIn(60, 120)
+        private fun <T> screens(read: (DisplayMode) -> T) = runCatching { GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { read(it.displayMode) } }.getOrDefault(emptyList())
+
+        /** As many as this PC's screens can show. */
+        private fun framesPerSecond(most: Int) = (screens { it.refreshRate }.maxOrNull() ?: 60).coerceIn(60, most)
+
+        /** More than this would only be made smaller again. */
+        private fun longestSide() = screens { maxOf(it.width, it.height) }.maxOrNull() ?: 0
     }
 }

@@ -52,7 +52,7 @@ import androidx.compose.ui.window.PopupProperties
 import app.ciderpane.core.Device
 import app.ciderpane.core.Icon
 import app.ciderpane.core.Kind
-import app.ciderpane.core.PhonePlace
+import app.ciderpane.core.DevicePlace
 import app.ciderpane.desktop.AppModel
 import app.ciderpane.desktop.windows.DeviceFinder
 import app.ciderpane.desktop.windows.FoundDevice
@@ -64,6 +64,8 @@ import kotlinx.coroutines.launch
 
 private sealed interface Form {
     data object Add : Form
+
+    data object Share : Form
 
     data class Edit(val mac: Device) : Form
 
@@ -89,10 +91,10 @@ fun DevicesScreen(
         (event.key == Key.Escape && event.type == KeyEventType.KeyDown && form != null).also { if (it) form = null }
     }) {
         val shown = form ?: if (macs.isEmpty()) Form.Add else null
-        val isAddingPhone = shown is Form.Add && kind == Kind.Phone
+        val isAddingPhone = shown is Form.Add && kind.isLinked
         val phones by produceState<List<FoundDevice>?>(null, isAddingPhone) {
             while (true) {
-                value = find(Kind.Phone)
+                value = find(Kind.Phone).filter { it.id == null || it.id != model.ownId() }
                 // Sharing is often turned on only once this page is open.
                 delay(if (isAddingPhone) 1500 else 15_000)
             }
@@ -100,7 +102,7 @@ fun DevicesScreen(
         val code = remember(isAddingPhone) { PairingCode.create() }
         LaunchedEffect(isAddingPhone) {
             fun places() = phones.orEmpty().filter { phone -> isAddingPhone || phone.id == null || model.book.devices.value.none { it.key == phone.id } }
-                .map { phone -> PhonePlace(phone.hosts.mapNotNull { Address.parse(it, Kind.Phone.usualPort) }, phone.id) }
+                .map { phone -> DevicePlace(phone.hosts.mapNotNull { Address.parse(it, Kind.Phone.usualPort) }, phone.id) }
             model.waitForPhones(::places, { code.takeIf { isAddingPhone } }) { phone ->
                 val saved = model.book.addPaired(phone)
                 if (isAddingPhone) launch(Dispatchers.Main) { onOpenPhone(saved) }
@@ -118,7 +120,7 @@ fun DevicesScreen(
                     macs.forEach { mac ->
                         MacTile(
                             mac, model, Modifier.width(width),
-                            onOpen = { if (mac.kind == Kind.Phone) onOpenPhone(mac) else model.book.password(mac)?.let { onConnect(mac, it) } ?: run { form = Form.Password(mac) } },
+                            onOpen = { if (mac.kind.isLinked) onOpenPhone(mac) else model.book.password(mac)?.let { onConnect(mac, it) } ?: run { form = Form.Password(mac) } },
                             onEdit = { form = Form.Edit(mac) },
                             onRemove = {
                                 model.book.remove(mac.id)
@@ -128,11 +130,18 @@ fun DevicesScreen(
                     }
                 }
             }
-            IconButton(Icon.Plus, "Add a Mac or phone", { form = Form.Add }, Modifier.align(Alignment.TopEnd).padding(8.dp))
+        } else if (shown is Form.Share) {
+            ShareScreen(model) { form = null }
         } else if (isAddingPhone) {
-            AddPhone(model, phones, PairingCode.text(code), canCancel = macs.isNotEmpty(), onCancel = { form = null }, onKind = { kind = it }, onOpenPhone)
+            AddDevice(model, phones, PairingCode.text(code), canCancel = macs.isNotEmpty(), onCancel = { form = null }, onKind = { kind = it }, onOpenPhone)
         } else {
             MacForm(shown, model, { find(Kind.Mac) }, canCancel = macs.isNotEmpty(), onCancel = { form = null }, onKind = { kind = it }, onConnect)
+        }
+        if (shown == null || shown is Form.Add) {
+            Row(Modifier.align(Alignment.TopEnd).padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                IconButton(Icon.Share, if (model.settings.sharesPc) "This PC is shared" else "Share this PC", { form = Form.Share }, isOn = model.settings.sharesPc)
+                if (shown == null) IconButton(Icon.Plus, "Add a device", { form = Form.Add })
+            }
         }
     }
 }
@@ -156,7 +165,7 @@ private fun MacTile(mac: Device, model: AppModel, modifier: Modifier, onOpen: ()
                 if (mac.kind == Kind.Phone) Image(picture, null, Modifier.fillMaxSize().padding(vertical = 16.dp), contentScale = ContentScale.Fit)
                 else Image(picture, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
             } else {
-                IconImage(if (mac.kind == Kind.Phone) Icon.Phone else Icon.Screen, colors.ink2, Modifier.size(56.dp))
+                IconImage(icon(mac.kind), colors.ink2, Modifier.size(56.dp))
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -198,7 +207,7 @@ private fun MacForm(
     val editing = (form as? Form.Edit)?.mac ?: (form as? Form.Password)?.mac
     val savedPassword = remember(editing) { editing?.let(model.book::password) }
     val onlyPassword = form is Form.Password
-    val isPhone = editing?.kind == Kind.Phone
+    val isPhone = editing?.kind?.isLinked == true
     val usualPort = (editing?.kind ?: Kind.Mac).usualPort
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }
     val hosts = remember { (editing?.addresses?.map { it.text(usualPort) } ?: listOf("")).toMutableStateList() }
