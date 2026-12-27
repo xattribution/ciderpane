@@ -1,6 +1,6 @@
 # Ciderpane link, version 1
 
-How one Ciderpane shows and controls a phone (later also a PC) that runs another. Macs aren't part of this: they are reached through their own Screen Sharing.
+How one Ciderpane shows and controls a phone, tablet, TV or PC that runs another. Macs aren't part of this: they are reached through their own Screen Sharing.
 
 The device that shares its screen is the **host**. The one that looks at it is the **viewer**. Test data for every part is in [`vectors/`](vectors).
 
@@ -42,7 +42,7 @@ There are three ways, all with `pair` messages. A scanned code and a PIN prove a
 
 One side is the prover: the device where someone types the other's PIN, or scans the other's code. The other is the holder, whose PIN or code it is. Either can be the viewer.
 
-- **The viewer proves** (someone types the phone's PIN on the PC): it sends `prove` right after the `hello`s.
+- **The viewer proves** (someone types the host's PIN at the viewer, or scans the code on the host's screen): it sends `prove` right after the `hello`s. A code doesn't say whose it is, so the viewer tries it on each unknown host it finds. A host has no code to prove unless one is on its screen.
 - **The host proves** (someone scans the PC's code with the phone, or types the PC's PIN there): the viewer first sends `wait` and keeps the connection open for as long as it wants to be found. The host lists the viewers that wait and sends `prove` to the chosen one, or to each when it scanned a code, since a code doesn't say whose it is. A device that waits again replaces its older connection.
 
 | | From | `step` | `number` | |
@@ -88,7 +88,7 @@ A paired viewer may pair again, as one that has forgotten the host would. The ho
 
 | Kind | Name | From | Limit | Body |
 |---|---|---|---|---|
-| 1 | hello | both | 64 Ki | JSON: `version`, `name`, `kind` (`phone`, `pc`, `mac`, `tablet`), `abilities`, `transports`, `addresses` (`host`, `port`), `paired`, `pin` |
+| 1 | hello | both | 64 Ki | JSON: `version`, `name`, `kind` (`phone`, `tablet`, `tv`, `pc`, `mac`), `abilities`, `transports`, `addresses` (`host`, `port`), `paired`, `pin` |
 | 2 | pair | both | 64 Ki | JSON: `step`, `number`, `method`, `left` |
 | 3 | displays | H | 64 Ki | JSON: `displays`, each with `id`, `name`, `width`, `height`, `density`, `virtual` |
 | 4 | open | V | 64 Ki | JSON: `display`, `size` (longest side in pixels, 0 for all), `codecs` (best first), `fps`, `mbps`, `sound`, `keyboard` (the viewer has real keys, so the host needn't show its own) |
@@ -98,12 +98,12 @@ A paired viewer may pair again, as one that has forgotten the host would. The ho
 | 8 | keyframe | V | 0 | Send a keyframe |
 | 9 | sound | H | 64 Ki | u64 time in µs, then one Opus packet, 48 kHz stereo |
 | 10 | touch | V | 64 Ki | u32 stream, u8 finger (0 to 9), u8 phase (0 down, 1 move, 2 up, 3 cancel), f32 x, f32 y, f32 pressure |
-| 11 | pointer | | | Reserved, for PCs |
+| 11 | pointer | V | 64 Ki | u32 stream, u8 0 = place, 1 = move, u8 buttons held (1 left, 2 right, 4 middle, 8 back, 16 forward), f32 x, f32 y |
 | 12 | scroll | V | 64 Ki | u32 stream, f32 x, f32 y, f32 dx, f32 dy |
 | 13 | key | V | 64 Ki | u16 usage, u8 1 = down, 0 = up, u8 modifiers |
 | 14 | text | V | 64 Ki | UTF-8, to be typed as it is |
 | 15 | action | V | 64 Ki | JSON: `action` |
-| 16 | cursor | | | Reserved, for PCs |
+| 16 | cursor | H | 1 Mi | u32 stream, u8 flags (1 = visible, 2 = place follows, 4 = shape follows), then f32 x, f32 y, then u16 width, u16 height, u16 hot x, u16 hot y, f32 scale, RGBA |
 | 17 | clipboard | both | 4 Mi | UTF-8 text |
 | 18 | notice | H | 64 Ki | JSON: `notice`, `detail` |
 | 19 | ping | both | 64 Ki | u8 0 = question, 1 = answer, u64 time in µs |
@@ -116,13 +116,17 @@ A paired viewer may pair again, as one that has forgotten the host would. The ho
 
 **Places.** `x` and `y` go from 0 to 1, left to right and top to bottom of the picture. Input that names an older stream is dropped: after a fold it would land in the wrong place.
 
+**Pointer.** For hosts with the ability `pointer`, which are PCs. Each message says everything: where the mouse is and which buttons are held, so a repeated or late one does no harm. A `move` says how far it went instead, in pixels of the picture, up to 16384 each way. That is for games, which hide the pointer and turn with the mouse.
+
+**Cursor.** The host's pointer is never in the picture. The viewer draws it where its own mouse is, at once, and hides its own. The host sends a shape when it changes (up to 256 × 256, straight alpha, `scale` picture pixels for each of its pixels) and a place only when something other than the viewer moved the pointer. The viewer keeps the last shape across streams. A host sends all three with each new stream.
+
 **Scroll.** In wheel steps, with fractions. Positive `dx` moves the content right, positive `dy` moves it down.
 
 **Keys.** `usage` is from the Keyboard page (0x07) of the USB HID usage tables: where the key is, not what is printed on it. `modifiers` are the bits of a HID keyboard report: 1 left Ctrl, 2 left Shift, 4 left Alt, 8 left Win, and 16 to 128 the same on the right. Modifier keys are also sent as keys, 0xE0 to 0xE7.
 
-**Actions.** `back`, `home`, `recents`, `notifications`, `power`, `screen-off`, `screen-on`, `rotate`, `volume-up`, `volume-down`. `screen-off` darkens the host's own screen and goes on showing it.
+**Actions.** `back`, `home`, `recents`, `notifications`, `power`, `screen-off`, `screen-on`, `rotate`, `volume-up`, `volume-down`, and for remotes `up`, `down`, `left`, `right`, `select`, `play-pause`. `screen-off` darkens the host's own screen and goes on showing it.
 
-**Abilities.** In the host's `hello`: `touch`, `scroll`, `key`, `text`, `clipboard`, `sound`, `files`, and each action it takes. In the viewer's: `files`.
+**Abilities.** In the host's `hello`: `touch`, `pointer`, `scroll`, `key`, `text`, `clipboard`, `sound`, `files`, and each action it takes. In the viewer's: `files`.
 
 **Clipboard.** Sent when it changes. Never send back what just came from the other side.
 
@@ -133,7 +137,7 @@ A paired viewer may pair again, as one that has forgotten the host would. The ho
 - To stop, the sender sends `files-end`, and the receiver leaves nothing half done behind. When the receiver wants to stop, it sends one, and the sender answers with its own.
 - Parts go out between pictures, never in front of them.
 
-**Notices.** `taken-over` (`detail`: by whom), `stopped`, `removed`, `cannot-share` (`detail`: why) end the connection. A viewer shows others as they are, and goes on.
+**Notices.** `taken-over` (`detail`: by whom), `stopped`, `removed`, `cannot-share` (`detail`: why) end the connection. `blocked` (`detail`: what) says that something there can't be seen or used from here for now, such as Windows asking for an administrator's permission, and `unblocked` that it is over. A viewer goes on after any it doesn't know.
 
 **Ping.** The host sends one every 2 seconds and the viewer answers. After 10 seconds without a word, either side gives up.
 

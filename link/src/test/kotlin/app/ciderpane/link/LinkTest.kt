@@ -40,6 +40,7 @@ class LinkTest {
             outlet.picture(1, true, ByteArray(10))
             return object : Screen {
                 override fun touch(touch: Message.Touch) { got += touch }
+                override fun pointer(pointer: Message.Pointer) { got += pointer }
                 override fun scroll(scroll: Message.Scroll) { got += scroll }
                 override fun key(key: Message.Key) { got += key }
                 override fun text(text: String) { got += text }
@@ -165,9 +166,35 @@ class LinkTest {
         val letIn = async { host.letIn.first() }
         kotlinx.coroutines.yield()
         stranger.pair("4821")
-        assertEquals(Guest(pc.id, "Desk PC"), withTimeout(3000) { letIn.await() })
+        assertEquals(Host.LetIn(Guest(pc.id, "Desk PC"), byCode = false), withTimeout(3000) { letIn.await() })
         assertEquals(true, connect().host.paired)
         assertEquals(5, phonePin.triesLeft)
+    }
+
+    @Test
+    fun `the code on the host's screen lets in whoever scans it, once`() = runBlocking {
+        val code = PairingCode.create()
+        fun why(secret: String) = assertFailsWith<PairingFailed> { runBlocking { connect(key = null).use { it.pair(secret, Message.Pair.Method.Code) } } }.why
+        assertEquals(PairingFailed.Why.NotOpen, why(code))
+        host.code = code
+        assertEquals(PairingFailed.Why.Wrong, why(PairingCode.create()))
+        connect(key = null).use { it.pair(code, Message.Pair.Method.Code) }
+        assertTrue(pc.id in guests)
+        assertNull(host.code)
+        assertEquals(PairingFailed.Why.NotOpen, why(code))
+        assertEquals(true, connect().use { it.host.paired })
+    }
+
+    @Test
+    fun `a mouse moves only the picture it was meant for`() {
+        val viewer = paired()
+        viewer.send(Message.Open())
+        val stream = viewer.next<Message.Stream>()
+        viewer.send(Message.Pointer(stream.number + 1, false, 0, 0.1f, 0.1f))
+        val move = Message.Pointer(stream.number, true, Message.Pointer.LEFT, -3f, 2f)
+        viewer.send(move)
+        assertTrue(stage.got.poll(3, TimeUnit.SECONDS) is Message.Open)
+        assertEquals<Any?>(move, stage.got.poll(3, TimeUnit.SECONDS))
     }
 
     @Test

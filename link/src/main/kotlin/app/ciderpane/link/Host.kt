@@ -3,6 +3,7 @@ package app.ciderpane.link
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -63,6 +64,9 @@ class GuestBook(private val file: File) {
 /** A screen that is being shown. What arrives here has been checked: it is from the one paired viewer, and meant for the picture it now sees. */
 interface Screen : Closeable {
     fun touch(touch: Message.Touch)
+
+    /** Only for those that say they have the ability `pointer`. */
+    fun pointer(pointer: Message.Pointer) = Unit
     fun scroll(scroll: Message.Scroll)
     fun key(key: Message.Key)
     fun text(text: String)
@@ -108,6 +112,10 @@ class Host(
     private val stage: Stage,
     /** The PIN that lets another device in without anyone here. */
     private val pin: PinBook? = null,
+    /** What this device is, in words for the person. */
+    private val what: String = "phone",
+    /** Where to listen: everywhere, unless this is a test. */
+    private val at: InetAddress? = null,
     private val log: (String) -> Unit,
 ) : Closeable {
     /** A device nearby that this one can be paired with from here. */
@@ -117,10 +125,13 @@ class Host(
     val waiting: StateFlow<List<Waiting>> = _waiting.asStateFlow()
     private val waiters = ConcurrentHashMap<String, Visit>()
 
-    private val _letIn = MutableSharedFlow<Guest>(extraBufferCapacity = 4)
+    /** A device that was paired from its side. With [byCode] someone was here, or it couldn't have been scanned. */
+    data class LetIn(val guest: Guest, val byCode: Boolean)
 
-    /** Devices that were paired with the PIN, when perhaps nobody was looking here. */
-    val letIn: SharedFlow<Guest> = _letIn.asSharedFlow()
+    private val _letIn = MutableSharedFlow<LetIn>(extraBufferCapacity = 4)
+
+    /** Devices that were paired with the PIN, when perhaps nobody was looking here, or with the code. */
+    val letIn: SharedFlow<LetIn> = _letIn.asSharedFlow()
 
     /** Someone who wants to pair, and what both screens show. */
     class Request internal constructor(val name: String, val digits: String, private val answers: ArrayBlockingQueue<Boolean>) {
@@ -148,10 +159,16 @@ class Host(
             if (!value) _request.value?.decline()
         }
 
+    /** The code on this screen, for as long as it is there. Whoever scans it is let in, and then it is used up. */
+    @Volatile
+    var code: String? = null
+
     private val server = ServerSocket()
     private val visits = CopyOnWriteArraySet<Visit>()
     private val visitors = AtomicInteger()
     private val lastAsked = AtomicLong(Long.MIN_VALUE)
+
+    private val noViewer get() = "Open this $what in Ciderpane on the other device first, then send."
 
     /** Whose turn it is. Held while a screen starts or stops, so that there is never more than one. */
     private val turn = Any()
@@ -161,7 +178,7 @@ class Host(
 
     fun start() {
         server.reuseAddress = true
-        server.bind(InetSocketAddress(port))
+        server.bind(InetSocketAddress(at, port))
         thread(name = "link host", isDaemon = true) {
             while (!server.isClosed) {
                 val socket = try {
@@ -242,14 +259,14 @@ class Host(
 
     /** Sends files to the device that sees this screen now. See [FileMover.send]. */
     fun send(files: List<FileToSend>, use: Message.Files.Use, progress: (Long) -> Unit = {}) {
-        val visit = synchronized(turn) { showing } ?: throw FilesFailed(NO_VIEWER)
+        val visit = synchronized(turn) { showing } ?: throw FilesFailed(noViewer)
         if ("files" !in visit.abilities) throw FilesFailed("Update Ciderpane on ${visit.name} to send files to it.")
         visit.files.send(files, use, progress)
     }
 
     /** Puts [text] on the clipboard of the device that sees this screen now. */
     fun copy(text: String) {
-        val visit = synchronized(turn) { showing } ?: throw FilesFailed(NO_VIEWER)
+        val visit = synchronized(turn) { showing } ?: throw FilesFailed(noViewer)
         visit.connection.send(Message.Clipboard(text))
     }
 
@@ -336,6 +353,7 @@ class Host(
                 }
                 Message.Keyframe -> screen?.keyframe()
                 is Message.Touch -> if (message.stream == stream) screen?.touch(message)
+                is Message.Pointer -> if (message.stream == stream) screen?.pointer(message)
                 is Message.Scroll -> if (message.stream == stream) screen?.scroll(message)
                 is Message.Key -> screen?.key(message)
                 is Message.Text -> screen?.text(message.text)
@@ -388,10 +406,14 @@ class Host(
         private fun hold(first: Message.Pair): Boolean {
             // A PIN is short. It is only for people who are already on the same network.
             val isNear = connection.address.reach != Reach.Remote
+            val isScan = first.method == Message.Pair.Method.Code
             val pairing = SecretPairing(identity.id, connection.peer, connection::send) { connection.receive() as? Message.Pair ?: throw BadMessage("expected an answer") }
-            val isRight = pairing.hold(first, pin.takeIf { isNear }, code = null) { saveGuest() }
-            log(if (isRight) "$name was paired with the PIN" else "$name didn't know the PIN")
-            if (isRight) _letIn.tryEmit(Guest(connection.peer, name))
+            val isRight = pairing.hold(first, pin.takeIf { isNear }, code) {
+                if (isScan) code = null
+                saveGuest()
+            }
+            log("$name ${if (isRight) "was paired with" else "didn't know"} ${if (isScan) "the code" else "the PIN"}")
+            if (isRight) _letIn.tryEmit(LetIn(Guest(connection.peer, name), isScan))
             return isRight
         }
 
@@ -498,7 +520,6 @@ class Host(
 
     private companion object {
         const val MOST_VISITORS = 8
-        const val NO_VIEWER = "Open this phone in Ciderpane on the computer first, then send."
         const val PAIRING_MS = 120_000
         const val MOST_WAITING = 4
         const val WAITING_TURNS = 10L

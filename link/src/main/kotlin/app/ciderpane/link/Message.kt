@@ -14,7 +14,7 @@ sealed interface Message {
     data class Hello(
         val version: Int = VERSION,
         val name: String,
-        /** `phone`, `pc`, `mac` or `tablet`. */
+        /** `phone`, `tablet`, `tv`, `pc` or `mac`. */
         val kind: String,
         /** What the other side may ask of this one. */
         val abilities: List<String> = emptyList(),
@@ -84,6 +84,30 @@ sealed interface Message {
         enum class Phase { Down, Move, Up, Cancel }
     }
 
+    /**
+     * A mouse. [x] and [y] are where it is, as with [Touch], or with [isRelative] how far it moved, in pixels of the picture,
+     * which is for games that hide the pointer. [buttons] are all that are held: see [LEFT].
+     */
+    data class Pointer(val stream: Int, val isRelative: Boolean, val buttons: Int, val x: Float, val y: Float) : Message {
+        companion object {
+            const val LEFT = 1
+            const val RIGHT = 2
+            const val MIDDLE = 4
+            const val BACK = 8
+            const val FORWARD = 16
+        }
+    }
+
+    /**
+     * The host's pointer, which isn't in the picture. The viewer draws it where its own mouse is, so that it moves with the hand.
+     *
+     * [x] and [y] are sent only when something else than the viewer moved it, and [shape] only when it is another one.
+     */
+    class Cursor(val stream: Int, val isVisible: Boolean, val x: Float? = null, val y: Float? = null, val shape: Shape? = null) : Message {
+        /** [rgba] has four bytes for each pixel, not multiplied by the last. [scale] is how many pixels of the picture one of these is. */
+        class Shape(val width: Int, val height: Int, val hotX: Int, val hotY: Int, val scale: Float, val rgba: ByteArray)
+    }
+
     /** In wheel steps. Positive moves the content right and down. */
     data class Scroll(val stream: Int, val x: Float, val y: Float, val dx: Float, val dy: Float) : Message
 
@@ -105,6 +129,12 @@ sealed interface Message {
             const val SCREEN_OFF = "screen-off"
             const val SCREEN_ON = "screen-on"
             const val NOTIFICATIONS = "notifications"
+            const val UP = "up"
+            const val DOWN = "down"
+            const val LEFT = "left"
+            const val RIGHT = "right"
+            const val SELECT = "select"
+            const val PLAY_PAUSE = "play-pause"
         }
     }
 
@@ -151,6 +181,10 @@ sealed interface Message {
             const val STOPPED = "stopped"
             const val REMOVED = "removed"
             const val CANNOT_SHARE = "cannot-share"
+
+            /** Something there can't be seen or controlled from here for now, such as a question only the person at it may answer. */
+            const val BLOCKED = "blocked"
+            const val UNBLOCKED = "unblocked"
         }
     }
 
@@ -179,10 +213,12 @@ object Wire {
         Message.Keyframe -> 8
         is Message.Sound -> 9
         is Message.Touch -> 10
+        is Message.Pointer -> 11
         is Message.Scroll -> 12
         is Message.Key -> 13
         is Message.Text -> 14
         is Message.Action -> 15
+        is Message.Cursor -> 16
         is Message.Clipboard -> 17
         is Message.Notice -> 18
         is Message.Ping -> 19
@@ -194,6 +230,7 @@ object Wire {
     /** The longest body of each kind. More is a broken or hostile peer. */
     fun limit(kind: Int): Int = when (kind) {
         7 -> 16 shl 20
+        16 -> 1 shl 20
         17 -> 4 shl 20
         21 -> 2 shl 20
         5, 8 -> 0
@@ -221,6 +258,18 @@ object Wire {
             is Message.Sound -> bytes(8 + message.data.size) { putLong(message.timeUs).put(message.data) }
             is Message.Touch -> bytes(18) {
                 putInt(message.stream).put(message.finger.toByte()).put(message.phase.ordinal.toByte()).putFloat(message.x).putFloat(message.y).putFloat(message.pressure)
+            }
+            is Message.Pointer -> bytes(14) {
+                putInt(message.stream).put(if (message.isRelative) 1 else 0).put(message.buttons.toByte()).putFloat(message.x).putFloat(message.y)
+            }
+            is Message.Cursor -> {
+                val place = message.x?.let { x -> message.y?.let { y -> x to y } }
+                val shape = message.shape
+                bytes(5 + (if (place != null) 8 else 0) + (if (shape != null) 12 + shape.rgba.size else 0)) {
+                    putInt(message.stream).put(((if (message.isVisible) 1 else 0) or (if (place != null) 2 else 0) or (if (shape != null) 4 else 0)).toByte())
+                    if (place != null) putFloat(place.first).putFloat(place.second)
+                    if (shape != null) putShort(shape.width.toShort()).putShort(shape.height.toShort()).putShort(shape.hotX.toShort()).putShort(shape.hotY.toShort()).putFloat(shape.scale).put(shape.rgba)
+                }
             }
             is Message.Scroll -> bytes(20) { putInt(message.stream).putFloat(message.x).putFloat(message.y).putFloat(message.dx).putFloat(message.dy) }
             is Message.Key -> bytes(4) { putShort(message.usage.toShort()).put(if (message.isDown) 1 else 0).put(message.modifiers.toByte()) }
@@ -254,10 +303,24 @@ object Wire {
                     Message.Touch.Phase.entries.getOrNull(data.get().toInt()) ?: throw BadMessage("a touch phase"),
                     fraction().coerceIn(0f, 1f), fraction().coerceIn(0f, 1f), fraction().coerceIn(0f, 1f),
                 )
+                11 -> {
+                    val stream = data.getInt()
+                    val isRelative = data.get().toInt() and 1 == 1
+                    val buttons = data.get().toInt() and 0x1F
+                    val range = if (isRelative) -MOST_MOVE..MOST_MOVE else 0f..1f
+                    Message.Pointer(stream, isRelative, buttons, fraction().coerceIn(range), fraction().coerceIn(range))
+                }
                 12 -> Message.Scroll(data.getInt(), fraction().coerceIn(0f, 1f), fraction().coerceIn(0f, 1f), fraction().coerceIn(-16f, 16f), fraction().coerceIn(-16f, 16f))
                 13 -> Message.Key(data.getShort().toInt() and 0xFFFF, data.get().toInt() and 1 == 1, data.get().toInt() and 0xFF)
                 14 -> Message.Text(body.decodeToString())
                 15 -> json.decodeFromString<Message.Action>(body.decodeToString())
+                16 -> {
+                    val stream = data.getInt()
+                    val has = data.get().toInt()
+                    val x = if (has and 2 != 0) fraction().coerceIn(0f, 1f) else null
+                    val y = if (has and 2 != 0) fraction().coerceIn(0f, 1f) else null
+                    Message.Cursor(stream, has and 1 != 0, x, y, if (has and 4 != 0) cursorShape(data) else null)
+                }
                 17 -> Message.Clipboard(body.decodeToString())
                 18 -> json.decodeFromString<Message.Notice>(body.decodeToString())
                 19 -> Message.Ping(data.get().toInt() and 1 == 1, data.getLong())
@@ -273,6 +336,17 @@ object Wire {
         }
     }
 
+    private fun cursorShape(data: ByteBuffer): Message.Cursor.Shape {
+        val width = data.getShort().toInt()
+        val height = data.getShort().toInt()
+        val hotX = data.getShort().toInt()
+        val hotY = data.getShort().toInt()
+        val scale = data.getFloat()
+        if (width !in 1..MOST_CURSOR || height !in 1..MOST_CURSOR || hotX !in 0 until width || hotY !in 0 until height || !(scale > 0 && scale <= 16)) throw BadMessage("a cursor of $width x $height")
+        if (data.remaining() != width * height * 4) throw BadMessage("a cursor with ${data.remaining()} bytes")
+        return Message.Cursor.Shape(width, height, hotX, hotY, scale, ByteArray(data.remaining()).also(data::get))
+    }
+
     private fun check(files: Message.Files) {
         if (files.files.isEmpty()) throw BadMessage("no files")
         for (file in files.files) {
@@ -282,6 +356,8 @@ object Wire {
         }
     }
 
+    private const val MOST_MOVE = 16384f
+    private const val MOST_CURSOR = 256
     private const val MOST_FILE_BYTES = 1L shl 44
 
     private inline fun bytes(size: Int, fill: ByteBuffer.() -> Unit): ByteArray = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).apply(fill).array()

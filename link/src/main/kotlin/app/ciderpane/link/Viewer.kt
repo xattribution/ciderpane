@@ -77,10 +77,10 @@ class Viewer private constructor(private val connection: Connection, private val
         while (true) (receive() as? Message.Pair)?.let { return it }
     }
 
-    /** Pairs with the [pin] that is set on the other device. Throws [PairingFailed]; after a wrong one, it may be tried again. */
-    suspend fun pair(pin: String): Unit = blocking(this) {
+    /** Pairs with the [secret] of the other device: its PIN, or the code that it shows. Throws [PairingFailed]; after a wrong one, it may be tried again. */
+    suspend fun pair(secret: String, method: Message.Pair.Method = Message.Pair.Method.Pin): Unit = blocking(this) {
         connection.setPatience(PAIRING_MS)
-        SecretPairing(own, hostKey, connection::send, ::answer).prove(Message.Pair.Method.Pin, pin)
+        SecretPairing(own, hostKey, connection::send, ::answer).prove(method, secret)
     }
 
     /** Waits until someone at the other device pairs with this one, by scanning the [code] or typing the PIN. */
