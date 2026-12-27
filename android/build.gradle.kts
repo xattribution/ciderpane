@@ -16,12 +16,12 @@ android {
     }
     defaultConfig {
         applicationId = "app.ciderpane"
-        // Older versions have no low-latency decoding.
-        minSdk = 31
+        // Older versions have no low-latency decoding. NVIDIA's Shield has this one.
+        minSdk = 30
         // 37 would ask for permission to reach Macs on this network.
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

@@ -13,7 +13,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import app.ciderpane.android.ui.TouchActions
-import app.ciderpane.android.ui.touchTheMac
+import app.ciderpane.android.ui.touchComputer
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButton
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButton.Primary
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButton.Secondary
@@ -37,6 +37,7 @@ class TouchTest {
 
     private val actions = object : TouchActions {
         override fun nudge(delta: Offset) { moved += delta }
+        override fun glide(delta: Offset) { moved += delta }
         override fun moveTo(position: Offset) { asked += "at" }
         override fun click(button: PointerButton) { asked += "click $button" }
         override fun press(button: PointerButton, down: Boolean) { asked += if (down) "down $button" else "up $button" }
@@ -51,7 +52,7 @@ class TouchTest {
         scenario.onActivity { activity ->
             activity.setContent {
                 val scope = rememberCoroutineScope()
-                Box(Modifier.fillMaxSize().pointerInput(Unit) { touchTheMac(actions, { isDirect }, scope) })
+                Box(Modifier.fillMaxSize().pointerInput(Unit) { touchComputer(actions, { isDirect }, scope) })
             }
         }
         Thread.sleep(600)

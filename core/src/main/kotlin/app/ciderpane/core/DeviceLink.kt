@@ -175,6 +175,16 @@ class DeviceLink(
         connected?.let { it.send(request(it.address.reach).copy(display = _display.value)) }
     }
 
+    /** Nothing is shown for now: the other device stops sending until [ask]. */
+    fun pause() {
+        connected?.send(Message.Close)
+    }
+
+    /** A whole picture, for a screen that is empty. */
+    fun askForPicture() {
+        connected?.send(Message.Keyframe)
+    }
+
     fun scroll(x: Float, y: Float, dx: Float, dy: Float) = send { Message.Scroll(it, x, y, dx, dy) }
 
     fun key(usage: Int, isDown: Boolean, modifiers: Int) = send { Message.Key(usage, isDown, modifiers) }

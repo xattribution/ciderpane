@@ -37,7 +37,7 @@ compose.desktop {
         jvmArgs("-XX:+UseZGC", "-XX:+ZGenerational", "-Xms32m", "-Xmx1g", "-XX:SoftMaxHeapSize=128m")
         nativeDistributions {
             packageName = "Ciderpane"
-            packageVersion = "1.2.0"
+            packageVersion = "1.3.0"
             description = "Ciderpane"
             modules("java.naming", "jdk.unsupported", "jdk.crypto.ec", "jdk.net")
             appResourcesRootDir = rootProject.layout.projectDirectory.dir("licenses")

@@ -127,7 +127,7 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
 
     private fun readAudio(input: DataInputStream) {
         val codec = input.readInt()
-        if (codec == 0 || codec == 1) return log("this phone gives no sound")
+        if (codec == 0 || codec == 1) return log("this device gives no sound")
         while (true) {
             val head = input.readLong()
             val data = ByteArray(input.readInt()).also(input::readFully)
@@ -171,7 +171,7 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
                 runCatching { restart() }.onSuccess { return }.onFailure { log("and didn't start again: $it") }
             }
         }
-        outlet.ended("The phone stopped sharing its screen.")
+        outlet.ended("It stopped sharing its screen.")
     }
 
     private fun restart() {
@@ -299,6 +299,12 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
             Message.Action.NOTIFICATIONS -> run.send { writeByte(5) }
             Message.Action.SCREEN_OFF -> run.send { writeByte(10); writeByte(0) }
             Message.Action.SCREEN_ON -> run.send { writeByte(10); writeByte(1) }
+            Message.Action.UP -> press(19)
+            Message.Action.DOWN -> press(20)
+            Message.Action.LEFT -> press(21)
+            Message.Action.RIGHT -> press(22)
+            Message.Action.SELECT -> press(23)
+            Message.Action.PLAY_PAUSE -> press(85)
             else -> log("unknown action")
         }
     }

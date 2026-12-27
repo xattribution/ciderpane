@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Taken from Geppetto (licenses/common/licenses/geppetto), Copyright Sebastiano Poggi and its authors.
-// Changed for Ciderpane: moved to another package; it is a Speaker.
+// Changed for Ciderpane: moved to another package; it is a Speaker; it also plays Opus.
 package app.ciderpane.android.media
 
 import android.media.AudioAttributes
@@ -8,6 +8,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaCodec
 import android.media.MediaFormat
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
@@ -16,15 +17,24 @@ import android.util.Log
 import app.ciderpane.core.PlayoutCushion
 import app.ciderpane.core.Speaker
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 
+/** What a device sends its sound as. All of it is 48 kHz, stereo. */
+enum class SoundFormat(internal val mime: String, internal val packetFrames: Int) {
+    /** AAC-ELD, without SBR. Nothing in the stream says so; a Mac always sends that. */
+    Mac(MediaFormat.MIMETYPE_AUDIO_AAC, 480),
+
+    /** What phones, PCs and TVs send. */
+    Opus(MediaFormat.MIMETYPE_AUDIO_OPUS, 960),
+}
+
 /**
- * Plays the Mac's sound: AAC-ELD at 48 kHz, stereo, 480 samples in each packet, no SBR. Nothing in
- * the stream says so; the Mac always sends that.
+ * Plays another device's sound.
  *
  * Nothing is created until the first packet, and the sound mixes with what the phone already plays.
  * All the work is on one thread of its own, so [play] returns at once. How much sound waits before
@@ -33,6 +43,7 @@ import kotlin.time.Duration.Companion.nanoseconds
  * @param onPcm Sees the decoded sound before it is played. For tests.
  */
 class SoundPlayer(
+    private val format: SoundFormat = SoundFormat.Mac,
     /** Called for the first failure, and for the one after which it stops trying ([MAX_FAILURES] with no sound in between). */
     private val onFailure: (error: Exception, gaveUp: Boolean) -> Unit = { _, _ -> },
     private val onPcm: ((ByteBuffer) -> Unit)? = null,
@@ -91,12 +102,12 @@ class SoundPlayer(
                 codec?.flush()
                 flushTrack()
             }
-            expectedTimestamp = timestamp + PACKET_FRAMES.toUInt()
+            expectedTimestamp = timestamp + format.packetFrames.toUInt()
             val codec = codec ?: createCodec().also { codec = it }
             val input = codec.dequeueInputBuffer(WAIT_US)
             if (input >= 0) {
                 codec.getInputBuffer(input)!!.apply { clear() }.put(packet)
-                codec.queueInputBuffer(input, 0, packet.size, packets++ * PACKET_US, 0)
+                codec.queueInputBuffer(input, 0, packet.size, packets++ * format.packetFrames * 1_000_000L / SAMPLE_RATE, 0)
             }
             // Usually this packet's own sound. When the decoder needs longer, it comes with the next one.
             var output = codec.dequeueOutputBuffer(info, WAIT_US)
@@ -175,11 +186,17 @@ class SoundPlayer(
     }
 
     private fun createCodec(): MediaCodec {
-        val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, CHANNELS)
-        format.setByteBuffer("csd-0", ByteBuffer.wrap(ELD_CONFIG))
-        val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+        val media = MediaFormat.createAudioFormat(format.mime, SAMPLE_RATE, CHANNELS)
+        if (format == SoundFormat.Mac) {
+            media.setByteBuffer("csd-0", ByteBuffer.wrap(ELD_CONFIG))
+        } else {
+            media.setByteBuffer("csd-0", ByteBuffer.wrap(OPUS_HEAD))
+            // Nothing is cut from the start, and 80 ms are enough to begin anywhere, both in nanoseconds.
+            for ((name, time) in listOf("csd-1" to 0L, "csd-2" to 80_000_000L)) media.setByteBuffer(name, ByteBuffer.allocate(8).order(ByteOrder.nativeOrder()).putLong(0, time))
+        }
+        val codec = MediaCodec.createDecoderByType(format.mime)
         try {
-            codec.configure(format, null, null, 0)
+            codec.configure(media, null, null, 0)
             codec.start()
         } catch (error: Exception) {
             codec.release()
@@ -205,7 +222,7 @@ class SoundPlayer(
         .build()
         .apply {
             // By default a track waits for a full buffer before it plays.
-            setStartThresholdInFrames(PACKET_FRAMES)
+            if (Build.VERSION.SDK_INT >= 31) setStartThresholdInFrames(this@SoundPlayer.format.packetFrames)
             play()
         }
 
@@ -216,8 +233,6 @@ class SoundPlayer(
         const val SAMPLE_RATE = 48_000
         const val CHANNELS = 2
         const val FRAME_BYTES = 2 * CHANNELS
-        const val PACKET_FRAMES = 480
-        const val PACKET_US = 10_000L
         const val BUFFER_FRAMES = SAMPLE_RATE / 2
         const val JUMP_FRAMES = SAMPLE_RATE / 4L
         const val WAIT_US = 5_000L
@@ -229,5 +244,8 @@ class SoundPlayer(
          * 480 samples in each frame, no error resilience tools, no SBR.
          */
         val ELD_CONFIG = byteArrayOf(0xF8.toByte(), 0xE6.toByte(), 0x50, 0x00)
+
+        /** RFC 7845, 5.1: version 1, two channels, nothing to skip, 48 kHz, no gain, the plain channel order. */
+        val OPUS_HEAD = "OpusHead".encodeToByteArray() + byteArrayOf(1, 2, 0, 0, 0x80.toByte(), 0xBB.toByte(), 0, 0, 0, 0, 0)
     }
 }

@@ -96,15 +96,18 @@ class HevcDecoder(
         val downloaded = av_frame_alloc()
         var openEpoch = -1
         try {
+            // Before there is a picture, because the first time takes a second. If it fails, it is tried again with one.
+            var isUnused = runCatching { context = open() }.isSuccess
             while (true) {
                 val unit = next() ?: break
                 try {
-                    if (context == null || unit.epoch != openEpoch) {
+                    if (context == null || (unit.epoch != openEpoch && !isUnused)) {
                         free()
                         av_frame_unref(downloaded)
                         context = open()
-                        openEpoch = unit.epoch
                     }
+                    openEpoch = unit.epoch
+                    isUnused = false
                     decodeOne(context!!, packet, decoded, downloaded, unit)
                 } catch (error: Throwable) {
                     if (device != null && ++hardwareFailures >= MAX_HARDWARE_FAILURES) log("the graphics card can't decode this; using the processor")

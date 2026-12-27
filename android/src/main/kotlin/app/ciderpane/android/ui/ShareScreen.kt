@@ -1,5 +1,10 @@
 package app.ciderpane.android.ui
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.onFocusChanged
+import app.ciderpane.android.PhoneModel
+import java.io.IOException
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -17,26 +22,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -53,7 +51,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,7 +61,6 @@ import app.ciderpane.android.share.Setup
 import app.ciderpane.android.share.Sharing
 import app.ciderpane.android.share.SharingService
 import app.ciderpane.core.Icon
-import app.ciderpane.core.Kind
 import app.ciderpane.link.Host
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -72,46 +68,48 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The way to [ShareScreen], and whether sharing is on. */
 @Composable
-fun ShareRow(sharing: Sharing, onOpen: () -> Unit) {
-    val state by sharing.state.collectAsState()
+fun ShareRow(model: PhoneModel, onOpen: () -> Unit) {
+    val state by model.sharing.state.collectAsState()
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable(role = Role.Button, onClick = onOpen).padding(16.dp),
+        Modifier.fillMaxWidth().ring(RoundedCornerShape(20.dp)).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface).clickable(role = Role.Button, onClick = onOpen).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        IconImage(Icon.Phone)
-        Text("Share this phone", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        IconImage(iconOf(model.here.kind))
+        Text("Share this ${model.here.noun}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
         Text(if (state == Sharing.State.Off) "Off" else "On", color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 /** What Android has allowed so far. Read again and again, because the person changes it in Android's own settings. */
-private data class Progress(val developer: Boolean, val usb: Boolean, val notifications: Boolean, val done: Boolean)
+private data class Progress(val developer: Boolean, val usb: Boolean, val notifications: Boolean, val done: Boolean, /** Whether a TV's debugging can be reached. */ val network: Boolean)
 
-private fun progress(context: Context, sharing: Sharing) =
-    Progress(Setup.areDeveloperOptionsOn(context), Setup.isUsbDebuggingOn(context), SharingService.mayNotify(context), sharing.isSetUp())
+private suspend fun progress(context: Context, model: PhoneModel) =
+    Progress(Setup.areDeveloperOptionsOn(context), Setup.isUsbDebuggingOn(context), SharingService.mayNotify(context), model.sharing.isSetUp(), model.here.isTv && !model.sharing.isSetUp() && model.sharing.hasNetworkDebugging())
 
 @Composable
-fun ShareScreen(sharing: Sharing, onBack: () -> Unit) {
+fun ShareScreen(model: PhoneModel, onBack: () -> Unit) {
+    val sharing = model.sharing
+    val here = model.here
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val state by sharing.state.collectAsState()
     val host by sharing.host.collectAsState()
-    var progress by remember { mutableStateOf(progress(context, sharing)) }
+    var progress by remember { mutableStateOf(Progress(false, false, false, sharing.isSetUp(), false)) }
     var isAdding by remember { mutableStateOf(false) }
     val open = host
     if (isAdding && open != null) {
         BackHandler { isAdding = false }
-        return AddComputer(open) { isAdding = false }
+        return AddViewer(model, open) { isAdding = false }
     }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                progress = progress(context, sharing)
+                progress = progress(context, model)
                 delay(700)
             }
         }
     }
-    // A computer can ask to be paired only while the person looks at this page.
+    // A device can ask to be paired only while the person looks at this page.
     LaunchedEffect(lifecycle, host) {
         val open = host ?: return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -124,29 +122,43 @@ fun ShareScreen(sharing: Sharing, onBack: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
-        Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Share this phone", Modifier.weight(1f).padding(start = 4.dp), fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold)
-                IconButton(onBack) { IconImage(Icon.Close, Modifier.semantics { contentDescription = "Close" }) }
-            }
+    val canShare = here.isTv || Build.VERSION.SDK_INT >= 31
+    Pages(
+        "Share this ${here.noun}", onBack,
+        first = {
             Section {
                 val isOn = state != Sharing.State.Off
                 Row(
-                    Modifier.fillMaxWidth().toggleable(isOn, role = Role.Switch) { if (it) sharing.turnOn() else sharing.turnOff() }.padding(16.dp),
+                    Modifier.startsFocused().rowToggle(isOn, canShare) { if (it) sharing.turnOn() else sharing.turnOff() }.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(sharing.name(), fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(words(state, progress.done), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(here.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(if (canShare) words(state, progress.done) else "Needs Android 12", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(isOn, null)
                 }
             }
-            if (!progress.done) Steps(progress) else if (state != Sharing.State.Off) Computers(sharing, host) { isAdding = true }
-        }
-    }
-    host?.let { PairingSheet(it) }
+            if (progress.done && state != Sharing.State.Off) {
+                Viewers(sharing, host) { isAdding = true }
+                ThisPin(model)
+            }
+        },
+        second = {
+            if (progress.done) {
+                if (state != Sharing.State.Off) WhereItIs(model)
+            } else if (here.isTv) TvSteps(model, progress) else if (canShare) Steps(progress)
+        },
+    )
+    host?.let { RequestSheet(it, here.noun) }
+}
+
+/** The whole row turns it on or off. */
+@Composable
+private fun Modifier.rowToggle(isOn: Boolean, isEnabled: Boolean, onChange: (Boolean) -> Unit): Modifier {
+    var isFocused by remember { mutableStateOf(false) }
+    val fill = MaterialTheme.colorScheme.surfaceContainerHighest
+    return fillMaxWidth().onFocusChanged { isFocused = it.isFocused }.then(if (isFocused) Modifier.background(fill) else Modifier).toggleable(isOn, enabled = isEnabled, role = Role.Switch, onValueChange = onChange)
 }
 
 private fun words(state: Sharing.State, isSetUp: Boolean) = when (state) {
@@ -191,6 +203,41 @@ private fun Steps(progress: Progress) {
             context.openDeveloperOptions("toggle_adb_wireless")
         },
     )
+    StepList(steps)
+}
+
+/** A TV has no page with a code. Instead it asks whether this app may use its debugging. */
+@Composable
+private fun TvSteps(model: PhoneModel, progress: Progress) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isAsking by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
+    StepList(
+        listOf(
+            Step("Turn on Developer options", "Open About, then choose Build 7 times.", "About", progress.developer) { context.open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) },
+            Step("Turn on Network debugging", "In Developer options, turn on USB debugging first, then Network debugging.", "Developer options", progress.network) {
+                context.open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+            },
+            Step("Let Ciderpane use it", problem ?: "The TV asks once. Choose “Always allow”.", if (isAsking) "Waiting" else "Ask", progress.done) {
+                if (!isAsking) scope.launch {
+                    isAsking = true
+                    problem = null
+                    try {
+                        model.sharing.setUpTv()
+                        model.sharing.turnOn()
+                    } catch (failure: IOException) {
+                        problem = failure.message
+                    }
+                    isAsking = false
+                }
+            },
+        ),
+    )
+}
+
+@Composable
+private fun StepList(steps: List<Step>) {
     val current = steps.indexOfFirst { !it.isDone }
     Section("Set up once") {
         steps.forEachIndexed { index, step ->
@@ -204,7 +251,7 @@ private fun Steps(progress: Progress) {
                     )
                     if (index == current) {
                         if (step.how != null) Text(step.how)
-                        Button(step.open) { Text(step.button, fontWeight = FontWeight.SemiBold) }
+                        Button(step.open, Modifier.ring()) { Text(step.button, fontWeight = FontWeight.SemiBold) }
                     }
                 }
             }
@@ -238,66 +285,63 @@ internal fun Context.open(intent: Intent) {
     }
 }
 
-// Who may see this phone
+// Who may see this device
 
 @Composable
-private fun Computers(sharing: Sharing, host: Host?, onAdd: () -> Unit) {
+private fun Viewers(sharing: Sharing, host: Host?, onAdd: () -> Unit) {
     val guests by sharing.guests.guests.collectAsState()
     val viewer by remember(host) { host?.viewer ?: MutableStateFlow(null) }.collectAsState()
     Section("Can see and control it") {
         guests.forEach { guest ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                IconImage(Icon.Screen)
                 Text(guest.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (viewer?.key == guest.key) Text("Viewing now", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton({ sharing.remove(guest.key) }) { IconImage(Icon.Close, Modifier.semantics { contentDescription = "Remove ${guest.name}" }) }
+                IconButton({ sharing.remove(guest.key) }, Modifier.ring()) { IconImage(Icon.Close, Modifier.semantics { contentDescription = "Remove ${guest.name}" }) }
             }
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onAdd).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).rowClickable(onClick = onAdd).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             IconImage(Icon.Plus)
-            Text("Add a computer", fontWeight = FontWeight.SemiBold)
+            Text("Add a device", fontWeight = FontWeight.SemiBold)
         }
     }
-    ThisPin(sharing.pin)
-    var addresses by remember { mutableStateOf(sharing.addresses()) }
+}
+
+@Composable
+private fun WhereItIs(model: PhoneModel) {
+    val here = model.here
+    var addresses by remember { mutableStateOf(here.addresses) }
     LaunchedEffect(Unit) {
         while (true) {
-            addresses = sharing.addresses()
+            addresses = here.addresses
             delay(3000)
         }
     }
     if (addresses.isNotEmpty()) Section("Addresses") {
         addresses.forEach { address ->
             Row(Modifier.fillMaxWidth().padding(16.dp)) {
-                Text(address.text(Kind.Phone.usualPort), Modifier.weight(1f))
+                Text(address.text(here.kind.usualPort), Modifier.weight(1f))
                 Text(address.reach.name, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
 }
 
-/** Comes up when a computer asks. Both screens show the same digits, unless someone is in between. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Comes up when a device asks. Both screens show the same digits, unless someone is in between. */
 @Composable
-private fun PairingSheet(host: Host) {
+private fun RequestSheet(host: Host, noun: String) {
     val asking by host.request.collectAsState()
     val request = asking ?: return
     DisposableEffect(request) { onDispose { request.decline() } }
-    ModalBottomSheet({ request.decline() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text("Let ${request.name} see and control this phone?", fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold)
-            Text(
-                "${request.digits.take(3)} ${request.digits.drop(3)}", Modifier.fillMaxWidth().semantics { contentDescription = request.digits.toList().joinToString(" ") },
-                fontSize = 56.sp, lineHeight = 64.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
-            )
-            Text("Allow it only if ${request.name} shows the same number.")
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalButton({ request.decline() }, Modifier.weight(1f)) { Text("Decline") }
-                Button({ request.allow() }, Modifier.weight(1f)) { Text("Allow", fontWeight = FontWeight.SemiBold) }
-            }
+    Sheet({ request.decline() }) {
+        SheetTitle("Let ${request.name} see and control this $noun?")
+        Digits(request.digits)
+        Text("Allow it only if ${request.name} shows the same number.")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FilledTonalButton({ request.decline() }, Modifier.weight(1f).startsFocused().ring()) { Text("Decline") }
+            Button({ request.allow() }, Modifier.weight(1f).ring()) { Text("Allow", fontWeight = FontWeight.SemiBold) }
         }
     }
 }

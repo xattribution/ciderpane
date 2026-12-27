@@ -15,6 +15,7 @@ import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Rect
@@ -66,7 +67,7 @@ class RealPhoneTest {
     fun setUp() {
         assumeTrue(adb != null && serial != null)
         run("forward", "tcp:$PORT", "tcp:47665")
-        shell("input keyevent WAKEUP; wm dismiss-keyguard; cmd statusbar collapse; am force-stop com.google.android.settings.intelligence; am start -S -a android.settings.SETTINGS >/dev/null")
+        shell("cmd device_state state reset; input keyevent WAKEUP; wm dismiss-keyguard; cmd statusbar collapse; am force-stop com.google.android.settings.intelligence; am start -S -a android.settings.SETTINGS >/dev/null")
         if (isRelease) return
         share("--ez clear true --es viewer ${identity.id}")
         open()
@@ -78,7 +79,7 @@ class RealPhoneTest {
         until("the picture", 20_000) { session.state.value is LinkState.Live }
     }
 
-    private fun phoneKey(): String = kotlinx.coroutines.runBlocking {
+    private fun phoneKey(): String = runBlocking {
         val found = app.ciderpane.link.Viewer.connect(listOf(Address("127.0.0.1", PORT)), identity, LinkSession.thisPc(), null)
         found.hostKey.also { found.close() }
     }
@@ -412,7 +413,7 @@ class RealPhoneTest {
         val nobody = PinBook(File(folder, "none"), { it }, { it })
         var opened = 0L
         val phone = waitingAtPhone(nobody, CODE) {
-            press("Add a computer")
+            press("Add a device")
             opened = System.nanoTime()
         }
         println("scanned and paired ${(System.nanoTime() - opened) / 1_000_000} ms after the camera was opened")
@@ -444,12 +445,12 @@ class RealPhoneTest {
 
         val mine = PinBook(File(folder, "pin"), { it }, { it }).apply { set("9076") }
         val phone = waitingAtPhone(mine, null) {
-            press("Add a computer")
+            press("Add a device")
             Thread.sleep(1500)
             shootPhone("waiting")
             press(LinkSession.thisPc().name)
             Thread.sleep(700)
-            press("PIN of this computer")
+            press("PIN of this PC")
             shell("input text 9076")
             press("Pair")
         }
@@ -458,6 +459,31 @@ class RealPhoneTest {
         Thread.sleep(700)
         press("Remove")
         open()
+    }
+
+    /** Not a real TV, but its shape, its kind and the actions of its remote. */
+    @Test
+    fun `is used as a TV with the buttons of its remote`() {
+        session.close()
+        shell("settings put global ciderpane_tv 1; wm size 1920x1080; wm density 320; am force-stop app.ciderpane; am start -n app.ciderpane/app.ciderpane.android.MainActivity; sleep 2")
+        try {
+            share("--ez clear true --es viewer ${identity.id}")
+            until("the TV", 20_000) { runCatching { runBlocking { app.ciderpane.link.Viewer.connect(listOf(Address("127.0.0.1", PORT)), identity, LinkSession.thisPc(), null) }.use { it.host.kind } }.getOrNull() == Kind.Tv.word }
+            shell("am start -n app.ciderpane/app.ciderpane.android.MainActivity")
+            open()
+            val (width, height) = session.surface.size!!
+            assertTrue(width > height, "$width × $height")
+            fun page() = shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml")
+            // Past the devices, and what each can be asked, to the last row.
+            repeat(4) { session.action(Message.Action.DOWN); Thread.sleep(250) }
+            shoot("tv")
+            session.action(Message.Action.SELECT)
+            until("opening what the arrows chose") { "Can see and control it" in page() }
+            session.action(Message.Action.BACK)
+            until("going back") { "Share this TV" in page() && "Can see and control it" !in page() }
+        } finally {
+            shell("settings delete global ciderpane_tv; wm size reset; wm density reset; am force-stop app.ciderpane; am start -n app.ciderpane/app.ciderpane.android.MainActivity")
+        }
     }
 
     private fun waitFor(what: String, isSo: () -> Boolean) {
@@ -470,8 +496,15 @@ class RealPhoneTest {
 
     /** Taps what has this text, on the phone itself. */
     private fun press(text: String) {
-        shell("uiautomator dump /sdcard/u.xml")
-        val (left, top, right, bottom) = Regex("""<node [^>]*(?:text|content-desc)="$text"[^>]*bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(shell("cat /sdcard/u.xml"))?.groupValues?.drop(1)?.map(String::toInt) ?: error("no $text")
+        fun look(): List<Int>? {
+            shell("uiautomator dump /sdcard/u.xml")
+            return Regex("""<node [^>]*(?:text|content-desc)="$text"[^>]*bounds="\[(\d+),(\d+)]\[(\d+),(\d+)]"""").find(shell("cat /sdcard/u.xml"))?.groupValues?.drop(1)?.map(String::toInt)
+        }
+        val (left, top, right, bottom) = look() ?: run {
+            // Below what was saved before.
+            shell("input swipe 500 1600 500 400 200; sleep 1")
+            look()
+        } ?: error("no $text")
         shell("input tap ${(left + right) / 2} ${(top + bottom) / 2}")
         Thread.sleep(300)
     }

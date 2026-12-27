@@ -15,16 +15,21 @@ import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import app.ciderpane.link.Message.Touch.Phase
+import androidx.compose.ui.input.pointer.PointerId
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButton
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** What fingers do to the Mac. All positions are on the phone's screen. */
+/** What fingers do to a computer. All positions are on this screen. */
 interface TouchActions {
     /** Moves the pointer by this much of the screen, as on a trackpad. */
     fun nudge(delta: Offset)
+
+    /** Moves the pointer by exactly this much of the screen. */
+    fun glide(delta: Offset)
 
     /** Puts the pointer at this place. */
     fun moveTo(position: Offset)
@@ -50,7 +55,7 @@ private enum class Doing { Nothing, Moving, Dragging, Holding, Scrolling, Zoomin
  * When [isDirect], the screen itself is touched instead: a tap clicks right there, one finger
  * scrolls, and holding opens the menu or drags.
  */
-suspend fun PointerInputScope.touchTheMac(actions: TouchActions, isDirect: () -> Boolean, scope: CoroutineScope) {
+suspend fun PointerInputScope.touchComputer(actions: TouchActions, isDirect: () -> Boolean, scope: CoroutineScope) {
     var lastTapEnd = 0L
     var lastTapAt = Offset.Zero
     var fling: Job? = null
@@ -176,8 +181,8 @@ suspend fun PointerInputScope.touchTheMac(actions: TouchActions, isDirect: () ->
     }
 }
 
-/** A real mouse, or a trackpad on a tablet's keyboard, points at the Mac as it does on a computer. */
-suspend fun PointerInputScope.pointAtTheMac(actions: TouchActions) = awaitPointerEventScope {
+/** A real mouse, or a trackpad on a tablet's keyboard, points as it does on a computer. */
+suspend fun PointerInputScope.pointWithMouse(actions: TouchActions) = awaitPointerEventScope {
     val held = HashSet<PointerButton>()
     while (true) {
         val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -198,5 +203,41 @@ suspend fun PointerInputScope.pointAtTheMac(actions: TouchActions) = awaitPointe
         (held - pressed).forEach { actions.press(it, false) }
         held.clear()
         held += pressed
+    }
+}
+
+/**
+ * Every finger here is a finger there. [send] gets places from 0 to 1, as [place] finds them. A finger that comes down
+ * beside the picture does nothing.
+ */
+suspend fun PointerInputScope.touchThrough(place: (Offset) -> Offset, send: (finger: Int, phase: Phase, x: Float, y: Float) -> Unit) = awaitPointerEventScope {
+    val fingers = HashMap<PointerId, Int>()
+    val last = HashMap<Int, Offset>()
+    try {
+        while (true) {
+            for (change in awaitPointerEvent().changes) {
+                if (change.type == PointerType.Mouse) continue
+                val at = place(change.position)
+                val finger = fingers[change.id]
+                if (finger == null) {
+                    if (!change.pressed || change.isConsumed || at.x !in 0f..1f || at.y !in 0f..1f) continue
+                    val free = (0..9).firstOrNull { it !in fingers.values } ?: continue
+                    fingers[change.id] = free
+                    last[free] = at
+                    send(free, Phase.Down, at.x, at.y)
+                } else if (!change.pressed) {
+                    fingers -= change.id
+                    last -= finger
+                    send(finger, Phase.Up, at.x, at.y)
+                } else if (at != last[finger]) {
+                    last[finger] = at
+                    send(finger, Phase.Move, at.x, at.y)
+                }
+                change.consume()
+            }
+        }
+    } finally {
+        // None may stay down over there, as when a call takes this screen.
+        last.forEach { (finger, at) -> send(finger, Phase.Up, at.x, at.y) }
     }
 }

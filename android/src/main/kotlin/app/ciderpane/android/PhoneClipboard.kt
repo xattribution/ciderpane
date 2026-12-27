@@ -10,10 +10,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
-/** Keeps the text on the phone's clipboard and the Mac's the same. */
+/** Keeps the text on this device's clipboard and the other's the same. */
 class PhoneClipboard(context: Context, private val log: (String) -> Unit) {
     private val manager = context.getSystemService(ClipboardManager::class.java)
     private val looks = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -35,19 +36,34 @@ class PhoneClipboard(context: Context, private val log: (String) -> Unit) {
         launch { session.pasteboardChanges.collect { guarded { fromMac(session) } } }
     }
 
+    /** With a phone, PC or TV: [copy] puts text on its clipboard, and [copied] is what was copied there. */
+    suspend fun run(copy: (String) -> Unit, copied: Flow<String>) = coroutineScope {
+        launch { looks.collect { guarded { copiedHere()?.let(copy) } } }
+        launch { copied.collect { guarded { put(it) } } }
+    }
+
     private fun toMac(session: HighPerformanceSession) {
-        // The description can be read without Android telling the user that the clipboard was.
-        val description = manager.primaryClipDescription ?: return
-        if (!description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) && !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) return
-        if (description.label == LABEL) return
-        val text = manager.primaryClip?.getItemAt(0)?.text?.toString()
-        if (text.isNullOrEmpty() || text == shared) return
-        shared = text
+        val text = copiedHere() ?: return
         session.sendPasteboard(listOf(ClipboardItem(mapOf(ClipboardItem.PLAIN_TEXT to text.encodeToByteArray()))))
     }
 
+    /** What is new on this clipboard. */
+    private fun copiedHere(): String? {
+        // The description can be read without Android telling the user that the clipboard was.
+        val description = manager.primaryClipDescription ?: return null
+        if (!description.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) && !description.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)) return null
+        if (description.label == LABEL) return null
+        val text = manager.primaryClip?.getItemAt(0)?.text?.toString()
+        if (text.isNullOrEmpty() || text == shared) return null
+        shared = text
+        return text
+    }
+
     private suspend fun fromMac(session: HighPerformanceSession) {
-        val text = session.fetchPasteboard().firstNotNullOfOrNull { it.text }
+        put(session.fetchPasteboard().firstNotNullOfOrNull { it.text })
+    }
+
+    private fun put(text: String?) {
         if (text.isNullOrEmpty() || text == shared) return
         shared = text
         manager.setPrimaryClip(ClipData.newPlainText(LABEL, text))
@@ -64,6 +80,6 @@ class PhoneClipboard(context: Context, private val log: (String) -> Unit) {
     }
 
     private companion object {
-        const val LABEL = "Mac"
+        const val LABEL = "Ciderpane text"
     }
 }

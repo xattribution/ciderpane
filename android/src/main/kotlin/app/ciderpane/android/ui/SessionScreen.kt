@@ -1,7 +1,6 @@
 package app.ciderpane.android.ui
 
 import android.app.Activity
-import android.graphics.Bitmap
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -9,9 +8,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -52,14 +53,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -83,25 +86,29 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.ciderpane.android.PhoneModel
-import app.ciderpane.android.PhoneSession
+import app.ciderpane.android.LinkSession
+import app.ciderpane.android.MacSession
+import app.ciderpane.android.Pointer
+import app.ciderpane.android.Session
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.Icon
 import app.ciderpane.core.LinkState
 import app.ciderpane.core.Viewport
 import app.ciderpane.core.fitDisplay
-import dev.sebastiano.geppetto.ard.core.CursorImage
-import dev.sebastiano.geppetto.ard.core.CursorState
+import app.ciderpane.core.Kind
+import app.ciderpane.link.Message.Action
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButton
-import java.nio.ByteBuffer
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.roundToInt
 
 val BAR = 48.dp
 
-/** What the bar leaves of an area for the Mac's picture. An on-screen keyboard doesn't change it. */
-private fun roomForMac(area: IntSize, density: Float): IntSize {
-    val bar = (BAR.value * density).roundToInt()
+/** A key or button on the black around the picture. */
+internal val KEY = Color(0xFF373130)
+
+/** What the bar leaves of an area for the picture. An on-screen keyboard doesn't change it, and a TV has no bar. */
+private fun roomForPicture(area: IntSize, density: Float, isTv: Boolean): IntSize {
+    val bar = if (isTv) 0 else (BAR.value * density).roundToInt()
     return if (area.width > area.height) IntSize(area.width - bar, area.height) else IntSize(area.width, area.height - bar)
 }
 
@@ -109,7 +116,7 @@ private fun roomForMac(area: IntSize, density: Float): IntSize {
 private fun displayFor(room: IntSize, density: Float): DisplayRequest =
     fitDisplay(maxOf(room.width, 1), maxOf(room.height, 1), density.toDouble(), smallestLong = 1080, smallestShort = 800)
 
-/** The display to ask for before the session's own screen shows. */
+/** The display to ask a Mac for before the session's own screen shows. */
 @Composable
 fun rememberPhoneDisplay(): DisplayRequest {
     val window = LocalWindowInfo.current.containerSize
@@ -119,93 +126,187 @@ fun rememberPhoneDisplay(): DisplayRequest {
         window.width - cutout.getLeft(density, LayoutDirection.Ltr) - cutout.getRight(density, LayoutDirection.Ltr),
         window.height - cutout.getTop(density) - cutout.getBottom(density),
     )
-    return displayFor(roomForMac(area, density.density), density.density)
+    return displayFor(roomForPicture(area, density.density, LocalIsTv.current), density.density)
 }
 
+/** One thing that can be done with the other device. */
+private class Deed(val icon: Icon, val name: String, val closesBar: Boolean = false, val run: () -> Unit)
+
 @Composable
-fun SessionScreen(model: PhoneModel, session: PhoneSession) {
+fun SessionScreen(model: PhoneModel, session: Session) {
     val state by session.state.collectAsState()
-    val typist = remember(session) { Typist(session::key) }
+    val isTv = LocalIsTv.current
+    val isLive = state is LinkState.Live
+    val typist = remember(session) { Typist(session.keys, session::key, session::type) }
     val view = LocalView.current
     val keys = remember { KeyCatcher(view.context) }
-    keys.typist = typist
+    var isBarOpen by remember { mutableStateOf(false) }
+    val remote = remember(session) { if (isTv) Remote(session) { isBarOpen = true } else null }
+    // The bar has the keys while it is open.
+    keys.typist = typist.takeIf { !isBarOpen }
+    keys.remote = remote?.takeIf { !isBarOpen }?.let { it::take }
     val density = LocalDensity.current
     val isKeyboardOpen = WindowInsets.ime.getBottom(density) > 0
+    val link = session as? LinkSession
+    val displays = link?.displays?.collectAsState()?.value.orEmpty()
 
     WholeScreen()
-    // A swipe from the edge is too easily made by a finger that moves the pointer. While the Mac is on, only the button leaves.
-    BackHandler { if (state !is LinkState.Live) model.leave() }
+    // While a computer is on, a swipe from the edge is too easily made by a finger that moves the pointer, so only the button leaves.
+    // On a phone or TV it is that one's own Back.
+    BackHandler {
+        when {
+            !isLive -> model.leave()
+            isBarOpen -> isBarOpen = false
+            isTv -> isBarOpen = true
+            !session.hasPointer -> link?.action(Action.BACK)
+        }
+    }
+
+    val close = Deed(Icon.Close, "Disconnect") { model.leave() }
+    // A TV's are on its remote below the picture.
+    val buttons = if (session.hasPointer || (!isTv && session.device.kind == Kind.Tv)) emptyList() else buildList {
+        add(Deed(Icon.Back, "Back") { link?.action(Action.BACK) })
+        add(Deed(Icon.Home, "Home") { link?.action(Action.HOME) })
+        if (session.device.kind != Kind.Tv) add(Deed(Icon.Recents, "Recent apps") { link?.action(Action.RECENTS) })
+    }
+    val others = buildList {
+        if (displays.size > 1) add(Deed(Icon.Displays, "Next screen") { link?.nextDisplay() })
+        add(Deed(Icon.Keyboard, if (isKeyboardOpen) "Close the keyboard" else "Keyboard", closesBar = true) { if (isKeyboardOpen) keys.close() else keys.open() })
+        if (remote != null) {
+            add(Deed(if (remote.isPointing) Icon.Arrows else Icon.Mouse, if (remote.isPointing) "Use arrows" else "Use pointer", closesBar = true) { remote.isPointing = !remote.isPointing })
+        } else if (session.hasPointer) {
+            add(Deed(if (model.isTouchDirect) Icon.Finger else Icon.Trackpad, if (model.isTouchDirect) "Touch works directly" else "Touch works as a trackpad") { model.isTouchDirect = !model.isTouchDirect })
+        }
+        add(Deed(if (model.isMuted) Icon.Muted else Icon.Sound, if (model.isMuted) "Unmute" else "Mute") { model.isMuted = !model.isMuted })
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)) {
         val area = IntSize(constraints.maxWidth, constraints.maxHeight)
         val isWide = area.width > area.height
-        val whole = roomForMac(area, density.density)
-        val buttons = @Composable {
-            BarButton(Icon.Close, "Disconnect") { model.leave() }
-            BarButton(Icon.Keyboard, if (isKeyboardOpen) "Close the keyboard" else "Open the keyboard") { if (isKeyboardOpen) keys.close() else keys.open() }
-            BarButton(if (model.isTouchDirect) Icon.Finger else Icon.Trackpad, if (model.isTouchDirect) "Touch works directly" else "Touch works as a trackpad") { model.isTouchDirect = !model.isTouchDirect }
-            BarButton(if (model.isMuted) Icon.Muted else Icon.Sound, if (model.isMuted) "Unmute" else "Mute") { model.isMuted = !model.isMuted }
+        val room = roomForPicture(area, density.density, isTv)
+        // A TV's own remote takes the space that its flat picture leaves.
+        val hasPad = !isTv && session.device.kind == Kind.Tv
+        val flat = room.width * 9 / 16
+        val isPadBelow = hasPad && room.height - flat >= with(density) { PAD_HEIGHT.roundToPx() }
+        val whole = when {
+            isPadBelow -> IntSize(room.width, flat)
+            hasPad -> IntSize(room.width - with(density) { PAD_WIDTH.roundToPx() }, room.height)
+            else -> room
         }
         CompositionLocalProvider(LocalContentColor provides Color.White) {
             val picture = @Composable { modifier: Modifier ->
                 Box(modifier) {
-                    Picture(model, session, state is LinkState.Live, whole, Modifier.fillMaxSize())
+                    Picture(model, session, isLive, whole, remote, Modifier.fillMaxSize())
                     // Under everything and too small to see, but the keyboard needs it on screen.
                     AndroidView({ keys }, Modifier.size(1.dp))
+                    link?.let { Blocked(it) }
                     Status(model, session, state)
                 }
             }
-            Column(Modifier.fillMaxSize().imePadding()) {
-                if (isWide) {
-                    Row(Modifier.weight(1f)) {
+            val content = @Composable { modifier: Modifier ->
+                when {
+                    isPadBelow -> Column(modifier) {
+                        picture(Modifier.fillMaxWidth().height(with(density) { flat.toDp() }))
+                        if (!isKeyboardOpen && isLive) RemotePad(link!!, Modifier.weight(1f).fillMaxWidth())
+                    }
+                    hasPad -> Row(modifier) {
                         picture(Modifier.weight(1f).fillMaxHeight())
-                        Column(Modifier.width(BAR).fillMaxHeight(), Arrangement.SpaceBetween) { buttons() }
+                        Box(Modifier.width(PAD_WIDTH).fillMaxHeight()) { if (!isKeyboardOpen && isLive) RemotePad(link!!, Modifier.fillMaxSize()) }
+                    }
+                    else -> picture(modifier)
+                }
+            }
+            Column(Modifier.fillMaxSize().imePadding()) {
+                if (isTv) {
+                    content(Modifier.weight(1f).fillMaxWidth())
+                } else if (isWide) {
+                    Row(Modifier.weight(1f)) {
+                        content(Modifier.weight(1f).fillMaxHeight())
+                        Column(Modifier.width(BAR).fillMaxHeight(), Arrangement.SpaceBetween) { (listOf(close) + buttons + others).forEach { BarButton(it) } }
                     }
                 } else {
-                    picture(Modifier.weight(1f).fillMaxWidth())
-                    if (!isKeyboardOpen) Row(Modifier.fillMaxWidth().height(BAR), Arrangement.SpaceAround) { buttons() }
+                    content(Modifier.weight(1f).fillMaxWidth())
+                    if (!isKeyboardOpen) Row(Modifier.fillMaxWidth().height(BAR), Arrangement.SpaceAround) { (listOf(close) + buttons + others).forEach { BarButton(it) } }
                 }
-                if (isKeyboardOpen) MacKeysRow(typist)
+                if (isKeyboardOpen && !isTv) ExtraKeysRow(typist)
             }
+            if (isTv && isBarOpen && isLive) TvBar(buttons + others + close) { isBarOpen = false }
         }
     }
-    LaunchedEffect(state is LinkState.Live) { if (state is LinkState.Live) keys.requestFocus() }
+    LaunchedEffect(isLive, isBarOpen) {
+        remote?.letGo()
+        if (isLive && !isBarOpen) keys.requestFocus()
+    }
 }
 
 @Composable
-private fun BarButton(icon: Icon, name: String, onClick: () -> Unit) = IconButton(onClick, Modifier.semantics { contentDescription = name }) { IconImage(icon, color = Color.White) }
+private fun BarButton(deed: Deed) = IconButton(deed.run, Modifier.semantics { contentDescription = deed.name }) { IconImage(deed.icon, color = Color.White) }
 
-/** The keys a Mac has and a phone's keyboard hasn't. A modifier stays down for one key. */
+/** What the remote's Back button brings up on a TV. */
 @Composable
-private fun MacKeysRow(typist: Typist) {
+private fun TvBar(deeds: List<Deed>, onClose: () -> Unit) {
+    Box(Modifier.fillMaxSize().padding(bottom = 32.dp), contentAlignment = Alignment.BottomCenter) {
+        Row(
+            // Past its ends there is only the picture, which would take the remote.
+            Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+                .clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            deeds.forEachIndexed { index, deed ->
+                var isFocused by remember { mutableStateOf(false) }
+                val ink = if (isFocused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                Column(
+                    Modifier.width(104.dp).then(if (index == 0) Modifier.startsFocused() else Modifier).onFocusChanged { isFocused = it.isFocused }
+                        .clip(RoundedCornerShape(16.dp)).background(if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+                        .clickable(role = Role.Button) {
+                            if (deed.closesBar) onClose()
+                            deed.run()
+                        }.padding(vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    IconImage(deed.icon, color = ink)
+                    Text(deed.name, color = ink, fontSize = 13.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** Windows can't show or give away its own questions, such as whether a program may change the PC. */
+@Composable
+private fun BoxScope.Blocked(session: LinkSession) {
+    val words by session.blocked.collectAsState()
+    Text(
+        words ?: return,
+        Modifier.align(Alignment.TopCenter).padding(16.dp).widthIn(max = 440.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surface).padding(16.dp),
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+/** The keys a computer has and a phone's keyboard hasn't. A modifier stays down for one key. */
+@Composable
+private fun ExtraKeysRow(typist: Typist) {
     Row(
         Modifier.fillMaxWidth().height(BAR).padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
     ) {
-        for ((label, name, keysym) in listOf(Triple("⌘", "Command", Keys.COMMAND), Triple("⌥", "Option", Keys.OPTION), Triple("⌃", "Control", Keys.CONTROL), Triple("⇧", "Shift", Keys.SHIFT))) {
-            MacKey(label, name, keysym in typist.armed) { typist.toggle(keysym) }
-        }
-        for ((label, name, keysym) in listOf(
-            Triple("esc", "Escape", Keys.ESCAPE), Triple("tab", "Tab", Keys.TAB), Triple("←", "Left", Keys.LEFT),
-            Triple("↑", "Up", Keys.UP), Triple("↓", "Down", Keys.DOWN), Triple("→", "Right", Keys.RIGHT),
-        )) {
-            MacKey(label, name, false) { typist.press(keysym) }
-        }
+        for (key in typist.keys.modifiers) ExtraKeyButton(key, key.key in typist.armed) { typist.toggle(key.key) }
+        for (key in typist.keys.extras) ExtraKeyButton(key, false) { typist.press(key.key) }
     }
 }
 
 @Composable
-private fun RowScope.MacKey(label: String, name: String, isDown: Boolean, onClick: () -> Unit) {
+private fun RowScope.ExtraKeyButton(key: ExtraKey, isDown: Boolean, onClick: () -> Unit) {
     Box(
         Modifier.height(40.dp).weight(1f, fill = false).width(72.dp).clip(RoundedCornerShape(8.dp))
-            .background(if (isDown) MaterialTheme.colorScheme.primary else Color(0xFF373130))
-            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = name },
+            .background(if (isDown) MaterialTheme.colorScheme.primary else KEY)
+            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = key.name },
         contentAlignment = Alignment.Center,
-    ) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.Medium) }
+    ) { Text(key.label, fontSize = if (key.label.length > 3) 13.sp else 16.sp, fontWeight = FontWeight.Medium, maxLines = 1) }
 }
 
 @Composable
-private fun Picture(model: PhoneModel, session: PhoneSession, isLive: Boolean, whole: IntSize, modifier: Modifier) {
+private fun Picture(model: PhoneModel, session: Session, isLive: Boolean, whole: IntSize, remote: Remote?, modifier: Modifier) {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -213,7 +314,7 @@ private fun Picture(model: PhoneModel, session: PhoneSession, isLive: Boolean, w
     var size by remember(session) { mutableStateOf(IntSize(1280, 800)) }
     (state as? LinkState.Live)?.let { size = IntSize(it.width, it.height) }
 
-    /** The room there is now. With the keyboard open that is less than [whole], which the Mac's screen keeps filling. */
+    /** The room there is now. With the keyboard open that is less than [whole], which the picture keeps filling. */
     var visible by remember { mutableStateOf(IntSize(1, 1)) }
     var viewport by remember(session) { mutableStateOf(Viewport(1f, 1f, 1f, 1280f, 800f)) }
     // In the picture's own pixels.
@@ -229,9 +330,9 @@ private fun Picture(model: PhoneModel, session: PhoneSession, isLive: Boolean, w
         pointer = Offset(pointer.x.coerceIn(0f, size.width - 1f), pointer.y.coerceIn(0f, size.height - 1f))
     }
 
-    val cursor by produceState(CursorState(), session) { session.live.collectLatest { live -> live?.cursor?.collect { value = it } } }
-    // Something on the Mac moved it, such as a program.
-    LaunchedEffect(cursor.remoteMoves) { cursor.position?.let { pointer = Offset(it.x.toFloat(), it.y.toFloat()) } }
+    val cursor by produceState(Pointer(), session) { session.pointer.collect { value = it } }
+    // Something over there moved it, such as a program.
+    LaunchedEffect(cursor.moves) { if (cursor.moves > 0) pointer = Offset(cursor.x, cursor.y) }
 
     val actions = remember(session) {
         object : TouchActions {
@@ -248,7 +349,11 @@ private fun Picture(model: PhoneModel, session: PhoneSession, isLive: Boolean, w
                 val speed = delta.getDistance() / density.density / (now - lastMove).coerceIn(4, 40)
                 lastMove = now
                 val gain = 1f + (speed * 1.1f).coerceAtMost(2.5f)
-                put(pointer + delta * (gain / viewport.scale))
+                glide(delta * gain)
+            }
+
+            override fun glide(delta: Offset) {
+                put(pointer + delta / viewport.scale)
                 viewport = viewport.revealing(pointer.x, pointer.y, margin)
             }
 
@@ -271,12 +376,23 @@ private fun Picture(model: PhoneModel, session: PhoneSession, isLive: Boolean, w
         }
     }
 
+    remote?.Drive(actions)
+    val isDrawn = isLive && if (session.hasPointer) cursor.isVisible && (remote != null || !model.isTouchDirect) else remote?.isPointing == true
+
     Box(
         modifier.clipToBounds()
             .onSizeChanged { visible = it }
             .systemGestureExclusion()
-            .pointerInput(session) { pointAtTheMac(actions) }
-            .pointerInput(session) { touchTheMac(actions, { model.isTouchDirect }, scope) },
+            // Two pointers would be one too many.
+            .then(if (isDrawn) Modifier.pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_NULL)) else Modifier)
+            .pointerInput(session) { pointWithMouse(actions) }
+            .pointerInput(session) {
+                if (session is LinkSession && !session.hasPointer) {
+                    touchThrough({ Offset((it.x - viewport.left) / viewport.width, (it.y - viewport.top) / viewport.height) }, session::finger)
+                } else {
+                    touchComputer(actions, { model.isTouchDirect }, scope)
+                }
+            },
     ) {
         AndroidView(
             factory = { context ->
@@ -294,24 +410,23 @@ private fun Picture(model: PhoneModel, session: PhoneSession, isLive: Boolean, w
                 layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(IntOffset(shown.left.roundToInt(), shown.top.roundToInt())) }
             },
         )
-        val image = remember(cursor.image) { cursor.image?.let(::bitmap) }
         val arrow = remember { PathParser().parsePathString("M0 0 V16.5 L4 12.8 L6.6 18.6 L9.2 17.5 L6.7 11.8 H12 Z").toPath() }
         Canvas(Modifier.fillMaxSize()) {
             if (!isLive) {
                 drawRect(Color.Black, alpha = 0.55f)
-            } else if (!model.isTouchDirect && cursor.isVisible && !cursor.isCompositedInFrames) {
+            } else if (isDrawn) {
                 val x = viewport.toScreenX(pointer.x)
                 val y = viewport.toScreenY(pointer.y)
-                val shape = cursor.image
-                // As large as on the Mac, but never too small to find.
-                val point = maxOf(viewport.scale * session.pixelsPerPoint(size.width), 1.1f * density.density)
-                if (image != null && shape != null) {
-                    val factor = point / shape.scale.toFloat()
+                val image = cursor.image
+                if (image != null) {
+                    // As large as over there, but never too small to find.
+                    val factor = maxOf(viewport.scale * cursor.scale, cursor.least * density.density)
                     drawImage(
-                        image, dstOffset = IntOffset((x - shape.hotspot.x * factor).roundToInt(), (y - shape.hotspot.y * factor).roundToInt()),
+                        image, dstOffset = IntOffset((x - cursor.hotX * factor).roundToInt(), (y - cursor.hotY * factor).roundToInt()),
                         dstSize = IntSize((image.width * factor).roundToInt().coerceAtLeast(1), (image.height * factor).roundToInt().coerceAtLeast(1)),
                     )
                 } else {
+                    val point = maxOf(viewport.scale * session.pixelsPerPoint(size.width), 1.3f * density.density)
                     translate(x, y) {
                         drawContext.transform.scale(point, point, Offset.Zero)
                         drawPath(arrow, Color.White, style = Stroke(2f))
@@ -329,17 +444,7 @@ private fun Picture(model: PhoneModel, session: PhoneSession, isLive: Boolean, w
     }
 }
 
-private fun bitmap(image: CursorImage): ImageBitmap {
-    val rgba = image.bgraPixels.copyOf()
-    for (i in rgba.indices step 4) {
-        val blue = rgba[i]
-        rgba[i] = rgba[i + 2]
-        rgba[i + 2] = blue
-    }
-    return Bitmap.createBitmap(image.pixelSize.width, image.pixelSize.height, Bitmap.Config.ARGB_8888).apply { copyPixelsFromBuffer(ByteBuffer.wrap(rgba)) }.asImageBitmap()
-}
-
-/** The Mac has the whole screen, which stays on, for as long as this is shown. */
+/** The other device has the whole screen, which stays on, for as long as this is shown. */
 @Composable
 private fun WholeScreen() {
     val view = LocalView.current
@@ -357,9 +462,9 @@ private fun WholeScreen() {
 }
 
 @Composable
-private fun Status(model: PhoneModel, session: PhoneSession, state: LinkState) {
-    val name = session.mac.name
-    if (session.cannotDecode) return Panel("This phone can't show the Mac's picture. It has no decoder for HEVC video at this size.") { Button(model::leave) { Text("Close") } }
+private fun Status(model: PhoneModel, session: Session, state: LinkState) {
+    val name = session.device.name
+    if (session.cannotDecode) return Panel("This ${model.here.noun} can't show the picture. It has no decoder for HEVC video at this size.") { Button(model::leave, Modifier.startsFocused().ring()) { Text("Close") } }
     when (state) {
         is LinkState.Live -> Unit
         LinkState.Connecting -> Waiting("Connecting to $name", model::leave)
@@ -367,8 +472,8 @@ private fun Status(model: PhoneModel, session: PhoneSession, state: LinkState) {
         LinkState.StartingPicture -> Waiting("Starting the picture", model::leave)
         is LinkState.Reconnecting -> Waiting("Reconnecting to $name", model::leave)
         is LinkState.SomeoneElseSignedIn -> Panel("${state.name} is using $name") {
-            TextButton(model::leave) { Text("Cancel", color = MaterialTheme.colorScheme.onSurface) }
-            Button(session::useOwnSession) { Text("Use my own session") }
+            TextButton(model::leave, Modifier.ring()) { Text("Cancel", color = MaterialTheme.colorScheme.onSurface) }
+            Button({ (session as? MacSession)?.useOwnSession() }, Modifier.startsFocused().ring()) { Text("Use my own session") }
         }
         is LinkState.Ended -> {
             var password by remember { mutableStateOf("") }
@@ -376,8 +481,8 @@ private fun Status(model: PhoneModel, session: PhoneSession, state: LinkState) {
                 state.words,
                 field = if (!state.needsPassword) null else ({ Field("Password", password, { password = it }, KeyboardType.Password) { if (password.isNotEmpty()) model.retry(password) } }),
             ) {
-                TextButton(model::leave) { Text("Close", color = MaterialTheme.colorScheme.onSurface) }
-                Button({ model.retry(password.takeIf { state.needsPassword }) }, enabled = !state.needsPassword || password.isNotEmpty()) { Text("Try again") }
+                TextButton(model::leave, Modifier.ring()) { Text("Close", color = MaterialTheme.colorScheme.onSurface) }
+                Button({ model.retry(password.takeIf { state.needsPassword }) }, (if (state.needsPassword) Modifier else Modifier.startsFocused()).ring(), enabled = !state.needsPassword || password.isNotEmpty()) { Text("Try again") }
             }
         }
     }
@@ -390,12 +495,12 @@ private fun Waiting(text: String, onCancel: () -> Unit) {
         delay(300)
         value = true
     }
-    if (isSlow) Panel(text) { TextButton(onCancel) { Text("Cancel", color = MaterialTheme.colorScheme.onSurface) } }
+    if (isSlow) Panel(text) { TextButton(onCancel, Modifier.startsFocused().ring()) { Text("Cancel", color = MaterialTheme.colorScheme.onSurface) } }
 }
 
 @Composable
 private fun Panel(text: String, field: (@Composable () -> Unit)? = null, buttons: @Composable () -> Unit) {
-    // It takes the touches, so none reach the Mac behind it.
+    // It takes the touches, so none reach the picture behind it.
     Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitPointerEvent().changes.forEach { it.consume() } } }, contentAlignment = Alignment.Center) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Column(

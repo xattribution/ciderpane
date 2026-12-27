@@ -1,5 +1,6 @@
 package app.ciderpane.android.helper
 
+import android.os.Build
 import android.annotation.SuppressLint
 import android.content.AttributionSource
 import android.net.LocalServerSocket
@@ -30,6 +31,7 @@ import kotlin.system.exitProcess
 object Helper {
     private const val TAG = "CiderpaneHelper"
     private const val SCRCPY = "5.2"
+    private const val SHELL = "com.android.shell"
     private const val START_LIMIT_MS = 10_000L
     private const val MUSIC = 3
     private const val REMOTE_SUBMIX = 0x8000
@@ -58,6 +60,9 @@ object Helper {
         Looper.loop()
     }
 
+    /** Kept, because nobody is told about the end of something that was forgotten. */
+    private var met: IBinder? = null
+
     /** Hands the app this helper, and does so again each time the app starts anew. */
     private fun meetApp() {
         val provider = runCatching { provider() }.onFailure { Log.w(TAG, "no app: $it") }.getOrNull()
@@ -67,10 +72,16 @@ object Helper {
             return
         }
         try {
-            provider.asBinder().linkToDeath({ main.postDelayed(::meetApp, 500) }, 0)
+            met = provider.asBinder().also { it.linkToDeath({ main.postDelayed(::meetApp, 500) }, 0) }
             val extras = Bundle().apply { putBinder(HelperProvider.HELPER, service) }
-            provider.javaClass.getMethod("call", AttributionSource::class.java, String::class.java, String::class.java, String::class.java, Bundle::class.java)
-                .invoke(provider, AttributionSource.Builder(Process.myUid()).setPackageName("com.android.shell").build(), HelperProvider.authority(app), HelperProvider.MEET, null, extras)
+            val authority = HelperProvider.authority(app)
+            if (Build.VERSION.SDK_INT >= 31) {
+                provider.javaClass.getMethod("call", AttributionSource::class.java, String::class.java, String::class.java, String::class.java, Bundle::class.java)
+                    .invoke(provider, AttributionSource.Builder(Process.myUid()).setPackageName(SHELL).build(), authority, HelperProvider.MEET, null, extras)
+            } else {
+                provider.javaClass.getMethod("call", String::class.java, String::class.java, String::class.java, String::class.java, String::class.java, Bundle::class.java)
+                    .invoke(provider, SHELL, null, authority, HelperProvider.MEET, null, extras)
+            }
         } catch (failure: Exception) {
             Log.w(TAG, "the app didn't answer", failure)
             main.postDelayed(::meetApp, 2000)

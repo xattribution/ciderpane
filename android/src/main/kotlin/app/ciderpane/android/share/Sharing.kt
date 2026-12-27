@@ -12,6 +12,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.content.edit
 import app.ciderpane.android.CiderpaneApp
+import app.ciderpane.android.LINK_SERVICE
 import app.ciderpane.android.KeystoreSecrets
 import app.ciderpane.android.adb.Adb
 import app.ciderpane.android.adb.WirelessDebugging
@@ -49,7 +50,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-/** Shares this phone's screen with the devices that were paired. */
+/** Shares this device's screen with the devices that were paired. */
 class Sharing(private val app: CiderpaneApp) {
     enum class State {
         Off,
@@ -66,7 +67,10 @@ class Sharing(private val app: CiderpaneApp) {
     private val folder = File(app.filesDir, "share")
     private val settings = app.getSharedPreferences("sharing", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val identity by lazy { identity("link", Identity::create) }
+    private val here get() = app.here
+
+    /** Who this device is, for whoever it sees and whoever sees it. */
+    val identity by lazy { identity("link", Identity::create) }
     private val adb by lazy { Adb(identity("debugging", Adb::newIdentity)) }
     val guests = GuestBook(File(folder, "viewers.json"))
 
@@ -137,13 +141,13 @@ class Sharing(private val app: CiderpaneApp) {
 
     private suspend fun openHost() {
         while (_host.value == null) {
-            val host = Host(identity, Kind.Phone.usualPort, guests, PhoneStage(), pin, ::log)
+            val host = Host(identity, here.kind.usualPort, guests, PhoneStage(), pin, here.noun, log = ::log)
             try {
                 host.start()
                 _host.value = host
                 announce()
             } catch (failure: IOException) {
-                log("port ${Kind.Phone.usualPort} is taken: $failure")
+                log("port ${here.kind.usualPort} is taken: $failure")
                 host.close()
                 delay(3000)
             }
@@ -152,13 +156,13 @@ class Sharing(private val app: CiderpaneApp) {
 
     private fun announce() {
         val service = NsdServiceInfo().apply {
-            serviceName = name()
-            serviceType = SERVICE
-            port = Kind.Phone.usualPort
+            serviceName = here.name
+            serviceType = LINK_SERVICE
+            port = here.kind.usualPort
             setAttribute("v", "${Message.VERSION}")
             setAttribute("id", identity.id)
-            setAttribute("kind", "phone")
-            setAttribute("name", name())
+            setAttribute("kind", here.kind.word)
+            setAttribute("name", here.name)
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(service: NsdServiceInfo) = Unit
@@ -188,12 +192,16 @@ class Sharing(private val app: CiderpaneApp) {
         return if (isSetUp()) startHelper() else null
     }
 
-    /** Starts the helper through Wireless debugging, which is on only for as long as that takes. */
+    /** Starts the helper through Wireless debugging, which is on only for as long as that takes. A TV's debugging stays on. */
     private suspend fun startHelper(): IHelper? = withContext(Dispatchers.IO) {
         val wasOn = Setup.isWirelessDebuggingOn(app)
         try {
-            if (!wasOn) Settings.Global.putInt(app.contentResolver, Setup.WIRELESS_DEBUGGING, 1)
             val command = Helper.command(app.applicationInfo.sourceDir, app.packageName, app.applicationInfo.uid)
+            if (here.isTv) {
+                adb.shell(NETWORK_DEBUGGING, command)
+                return@withContext withTimeoutOrNull(HELPER_MS) { HelperProvider.helper.filterNotNull().first() }
+            }
+            if (!wasOn) Settings.Global.putInt(app.contentResolver, Setup.WIRELESS_DEBUGGING, 1)
             // Android can remember a port from before for a while.
             val started = withTimeoutOrNull(START_MS) {
                 WirelessDebugging.ports(app).firstOrNull { port -> runCatching { adb.shell(port, command) }.onFailure { log("not at port $port: $it") }.isSuccess }
@@ -204,17 +212,33 @@ class Sharing(private val app: CiderpaneApp) {
             null
         } finally {
             // Without USB debugging, this would end everything that debugging has started, the helper too.
-            if (!wasOn && Setup.isUsbDebuggingOn(app)) runCatching { Settings.Global.putInt(app.contentResolver, Setup.WIRELESS_DEBUGGING, 0) }
+            if (!wasOn && !here.isTv && Setup.isUsbDebuggingOn(app)) runCatching { Settings.Global.putInt(app.contentResolver, Setup.WIRELESS_DEBUGGING, 0) }
         }
     }
 
     /** Pairs this app with the phone's own Wireless debugging, once, with the [code] on the page at [port]. */
     suspend fun setUp(port: Int, code: String): Unit = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < 31) throw IOException("This needs Android 12.")
         adb.pair(port, code)
-        val rights = "pm grant ${app.packageName} ${Manifest.permission.WRITE_SECURE_SETTINGS}; cmd deviceidle whitelist +${app.packageName}; "
-        val start = rights + Helper.command(app.applicationInfo.sourceDir, app.packageName, app.applicationInfo.uid)
+        val start = setUpCommand()
         withTimeoutOrNull(START_MS) { WirelessDebugging.ports(app).firstOrNull { at -> runCatching { adb.shell(at, start) }.isSuccess } }
             ?: throw IOException("Wireless debugging was turned off.")
+        withTimeoutOrNull(HELPER_MS) { HelperProvider.helper.filterNotNull().first() } ?: throw IOException("Android didn't start the helper.")
+    }
+
+    private fun setUpCommand() = "pm grant ${app.packageName} ${Manifest.permission.WRITE_SECURE_SETTINGS}; cmd deviceidle whitelist +${app.packageName}; " +
+        Helper.command(app.applicationInfo.sourceDir, app.packageName, app.applicationInfo.uid)
+
+    suspend fun hasNetworkDebugging(): Boolean = withContext(Dispatchers.IO) { adb.isOpen(NETWORK_DEBUGGING) }
+
+    /** Has the TV ask whether this app may use its debugging, once. */
+    suspend fun setUpTv(): Unit = withContext(Dispatchers.IO) {
+        try {
+            adb.shell(NETWORK_DEBUGGING, setUpCommand(), asks = true)
+        } catch (failure: IOException) {
+            log("the TV's debugging said no: $failure")
+            throw IOException("The TV didn't allow it. Try again, and choose “Always allow”.")
+        }
         withTimeoutOrNull(HELPER_MS) { HelperProvider.helper.filterNotNull().first() } ?: throw IOException("Android didn't start the helper.")
     }
 
@@ -227,42 +251,33 @@ class Sharing(private val app: CiderpaneApp) {
 
     // What viewers get to see
 
-    fun name(): String = Settings.Global.getString(app.contentResolver, Settings.Global.DEVICE_NAME)?.takeIf(String::isNotBlank) ?: Build.MODEL
-
-    /** At home and over Tailscale. A mobile network's own addresses can't be reached from outside. */
-    fun addresses(): List<Address> = runCatching {
-        NetworkInterface.getNetworkInterfaces().toList()
-            .filter { it.isUp && (it.name.startsWith("wlan") || it.name.startsWith("eth") || it.name.startsWith("tun")) }
-            .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>().filterNot { it.isLinkLocalAddress || it.isLoopbackAddress }
-            .map { Address(it.hostAddress!!, Kind.Phone.usualPort) }.filter { it.reach != Reach.Remote }.sortedBy { it.reach }
-    }.getOrDefault(emptyList())
-
     private inner class PhoneStage : Stage {
         override fun hello() = Message.Hello(
-            name = name(), kind = "phone",
+            name = here.name, kind = here.kind.word,
             abilities = listOf(
                 "touch", "scroll", "key", "text", "clipboard", "sound", "files", Message.Action.BACK, Message.Action.HOME, Message.Action.RECENTS, Message.Action.NOTIFICATIONS,
                 Message.Action.POWER, Message.Action.SCREEN_OFF, Message.Action.SCREEN_ON, Message.Action.ROTATE, Message.Action.VOLUME_UP, Message.Action.VOLUME_DOWN,
+                Message.Action.UP, Message.Action.DOWN, Message.Action.LEFT, Message.Action.RIGHT, Message.Action.SELECT, Message.Action.PLAY_PAUSE,
             ),
-            addresses = addresses(),
+            addresses = here.addresses,
         )
 
         override fun receive(files: Message.Files) = PhoneFiles(app).receive(files)
 
         override fun displays(): List<Message.Display> {
             val metrics = app.resources.displayMetrics
-            return listOf(Message.Display(0, name(), metrics.widthPixels, metrics.heightPixels, metrics.densityDpi))
+            return listOf(Message.Display(0, here.name, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi))
         }
 
         override fun open(request: Message.Open, outlet: Outlet): Screen {
             val helper = HelperProvider.helper.value ?: throw IOException(
-                if (isSetUp()) "The phone needs Wi-Fi once to start sharing again." else "Finish “Share this phone” in Ciderpane on the phone.",
+                if (isSetUp()) "The ${here.noun} needs Wi-Fi once to start sharing again." else "Finish “Share this ${here.noun}” in Ciderpane on the ${here.noun}.",
             )
             return try {
                 ScrcpyScreen(helper, request, outlet, ::log)
             } catch (failure: Exception) {
                 log("scrcpy didn't start: $failure")
-                throw IOException("The phone couldn't start sharing its screen.")
+                throw IOException("The ${here.noun} couldn't start sharing its screen.")
             }
         }
     }
@@ -292,7 +307,8 @@ class Sharing(private val app: CiderpaneApp) {
     }
 
     companion object {
-        const val SERVICE = "_ciderpane._tcp"
+        /** Where a TV's debugging listens. */
+        private const val NETWORK_DEBUGGING = 5555
         private const val RETRY_MS = 5_000L
         private const val LONG_RETRY_MS = 60_000L
         private const val START_MS = 15_000L

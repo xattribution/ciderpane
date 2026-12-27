@@ -1,5 +1,6 @@
 package app.ciderpane.android.share
 
+import android.widget.Toast
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -43,6 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** Keeps sharing alive while the app isn't on screen, and always shows that it is on and who is watching. */
 class SharingService : Service() {
     private val app get() = application as CiderpaneApp
+    private val noun get() = app.here.noun
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** Set while the person is on Android's page with the pairing code. The code is typed into the notification, as leaving that page ends the pairing. */
@@ -63,8 +65,8 @@ class SharingService : Service() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).run {
-            createNotificationChannel(NotificationChannel(CHANNEL, "Sharing this phone", NotificationManager.IMPORTANCE_LOW))
-            createNotificationChannel(NotificationChannel(ADDED_CHANNEL, "Computers added with the PIN", NotificationManager.IMPORTANCE_HIGH))
+            createNotificationChannel(NotificationChannel(CHANNEL, "Sharing this $noun", NotificationManager.IMPORTANCE_LOW))
+            createNotificationChannel(NotificationChannel(ADDED_CHANNEL, "Devices added with the PIN", NotificationManager.IMPORTANCE_HIGH))
             createNotificationChannel(NotificationChannel(SETUP_CHANNEL, "Setting up sharing", NotificationManager.IMPORTANCE_HIGH))
         }
         scope.launch {
@@ -73,7 +75,13 @@ class SharingService : Service() {
                 getSystemService(NotificationManager::class.java).notify(ID, notification(who?.name, state, step))
             }
         }
-        scope.launch { app.sharing.host.flatMapLatest { it?.letIn ?: emptyFlow() }.collect(::tellAbout) }
+        scope.launch { app.sharing.host.flatMapLatest { it?.letIn ?: emptyFlow() }.collect { if (!it.byCode) tellAbout(it.guest) } }
+        // A TV hides notifications, but whoever sits in front of it should know.
+        if (app.here.isTv) scope.launch {
+            app.sharing.host.flatMapLatest { it?.viewer ?: flowOf(null) }.collect { who ->
+                if (who != null) Toast.makeText(this@SharingService, "${who.name} sees and controls this TV", Toast.LENGTH_LONG).show()
+            }
+        }
         scope.launch {
             // Without this, Wi-Fi naps between packets, which shows as stutter.
             val wifi = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ciderpane")
@@ -106,7 +114,7 @@ class SharingService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val remove = Intent(this, SharingService::class.java).setAction(REMOVE).setData(Uri.fromParts("guest", guest.key, null))
         val notification = Notification.Builder(this, ADDED_CHANNEL).setSmallIcon(R.drawable.ic_mug_plain).setContentIntent(open).setAutoCancel(true)
-            .setContentTitle("${guest.name} was added with the PIN").setContentText("It can see and control this phone.")
+            .setContentTitle("${guest.name} was added with the PIN").setContentText("It can see and control this $noun.")
             .addAction(Notification.Action.Builder(null as Icon?, "Remove", PendingIntent.getForegroundService(this, 3, remove, PendingIntent.FLAG_IMMUTABLE)).build())
             .build()
         getSystemService(NotificationManager::class.java).notify(guest.key, ADDED_ID, notification)
@@ -146,7 +154,7 @@ class SharingService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, if (step != null) SETUP_CHANNEL else CHANNEL)
             .setSmallIcon(R.drawable.ic_mug_plain).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(step != SetupStep.TypeCode).setShowWhen(false)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        if (Build.VERSION.SDK_INT >= 31) builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         when (step) {
             SetupStep.Waiting -> builder.setContentTitle("Tap “Pair device with pairing code”").setContentText("It's inside Wireless debugging.")
             SetupStep.TypeCode, is SetupStep.Failed -> {
@@ -157,16 +165,16 @@ class SharingService : Service() {
             }
             SetupStep.Working -> builder.setContentTitle("Setting up")
             null -> when {
-                viewer != null -> builder.setContentTitle("$viewer sees and controls this phone").addAction(
+                viewer != null -> builder.setContentTitle("$viewer sees and controls this $noun").addAction(
                     Notification.Action.Builder(
                         null as Icon?, "Disconnect",
                         PendingIntent.getForegroundService(this, 2, Intent(this, SharingService::class.java).setAction(DISCONNECT), PendingIntent.FLAG_IMMUTABLE),
                     ).build(),
                 )
-                state == Sharing.State.NeedsWifi -> builder.setContentTitle("Connect to Wi-Fi to share this phone")
+                state == Sharing.State.NeedsWifi -> builder.setContentTitle("Connect to Wi-Fi to share this $noun")
                 state == Sharing.State.NeedsSetup -> builder.setContentTitle("Sharing isn't set up yet")
-                state == Sharing.State.Starting -> builder.setContentTitle("Getting ready to share this phone")
-                else -> builder.setContentTitle("This phone can be shared")
+                state == Sharing.State.Starting -> builder.setContentTitle("Getting ready to share this $noun")
+                else -> builder.setContentTitle("This $noun can be shared")
             }
         }
         return builder.build()

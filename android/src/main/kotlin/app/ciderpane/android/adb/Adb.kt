@@ -1,5 +1,7 @@
 package app.ciderpane.android.adb
 
+import androidx.annotation.RequiresApi
+import java.security.Signature
 import android.annotation.SuppressLint
 import android.net.ssl.SSLSockets
 import android.util.Base64
@@ -31,9 +33,13 @@ import javax.net.ssl.X509TrustManager
 /** The code was wrong, or meant for another pairing. */
 class WrongCode : IOException("the pairing code is wrong")
 
-/** Just enough of Android's debug bridge to talk to this very phone's own Wireless debugging. */
+/** Debugging doesn't know this app, and nobody allowed it. */
+class NotAllowed : IOException("debugging doesn't know this app")
+
+/** Just enough of Android's debug bridge to talk to this very device's own debugging: a phone's Wireless debugging, or a TV's Network debugging. */
 class Adb(private val identity: Identity) {
     /** Makes this phone's debugging know this app, with the six digits it shows. */
+    @RequiresApi(31)
     fun pair(port: Int, code: String) = Socket().use { plain ->
         plain.connect(InetSocketAddress(HERE, port), TIMEOUT_MS)
         plain.soTimeout = TIMEOUT_MS
@@ -68,16 +74,41 @@ class Adb(private val identity: Identity) {
         Unit
     }
 
-    /** Runs [command] as the shell, and returns what it says. Throws when this app isn't paired. */
-    fun shell(port: Int, command: String): String = Socket().use { plain ->
+    /** Whether debugging listens at [port]. */
+    fun isOpen(port: Int): Boolean = runCatching { Socket().use { it.connect(InetSocketAddress(HERE, port), 500) } }.isSuccess
+
+    /**
+     * Runs [command] as the shell, and returns what it says. Throws when debugging doesn't know this app, unless [asks]:
+     * then an older one asks the person, and this waits for the answer.
+     */
+    fun shell(port: Int, command: String, asks: Boolean = false): String = Socket().use { plain ->
         plain.connect(InetSocketAddress(HERE, port), TIMEOUT_MS)
         plain.soTimeout = TIMEOUT_MS
         plain.outputStream.write(packet(CONNECT, VERSION, MOST_DATA, "host::ciderpane\u0000".encodeToByteArray()))
-        if (read(DataInputStream(plain.inputStream)).command != START_TLS) throw IOException("Wireless debugging didn't ask for encryption")
-        plain.outputStream.write(packet(START_TLS, TLS_VERSION, 0))
-        val socket = secure(plain)
-        val input = DataInputStream(socket.inputStream.buffered())
-        if (read(input).command != CONNECT) throw IOException("Wireless debugging doesn't know this app")
+        val first = DataInputStream(plain.inputStream)
+        var answer = read(first)
+        val socket: Socket
+        val input: DataInputStream
+        if (answer.command == START_TLS) {
+            plain.outputStream.write(packet(START_TLS, TLS_VERSION, 0))
+            socket = secure(plain)
+            input = DataInputStream(socket.inputStream.buffered())
+            answer = read(input)
+        } else {
+            socket = plain
+            input = first
+            if (answer.command == AUTH) {
+                plain.outputStream.write(packet(AUTH, SIGNATURE, 0, sign(answer.data)))
+                answer = read(first)
+            }
+            if (answer.command == AUTH && asks) {
+                plain.outputStream.write(packet(AUTH, PUBLIC_KEY, 0, publicKey().encodeToByteArray()))
+                plain.soTimeout = ASKING_MS
+                answer = read(first)
+                plain.soTimeout = TIMEOUT_MS
+            }
+        }
+        if (answer.command != CONNECT) throw NotAllowed()
         socket.outputStream.write(packet(OPEN, 1, 0, "shell:$command\u0000".encodeToByteArray()))
         val said = StringBuilder()
         while (true) {
@@ -99,6 +130,13 @@ class Adb(private val identity: Identity) {
             enabledProtocols = arrayOf("TLSv1.3")
             startHandshake()
         }
+    }
+
+    /** What is signed is taken for a SHA-1 hash, though it is 20 random bytes. */
+    private fun sign(token: ByteArray): ByteArray = Signature.getInstance("NONEwithRSA").run {
+        initSign(identity.key)
+        update(SHA1_PREFIX + token)
+        sign()
     }
 
     private class Packet(val command: Int, val first: Int, val data: ByteArray)
@@ -159,7 +197,14 @@ class Adb(private val identity: Identity) {
         private const val OKAY = 0x59414b4f
         private const val WRITE = 0x45545257
         private const val CLOSE = 0x45534c43
+        private const val AUTH = 0x48545541
+        private const val SIGNATURE = 2
+        private const val PUBLIC_KEY = 3
+        private const val ASKING_MS = 60_000
         private const val VERSION = 0x01000001
+
+        /** RFC 8017, 9.2: what PKCS #1 puts before a SHA-1 hash. */
+        private val SHA1_PREFIX = byteArrayOf(0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e, 0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14)
         private const val TLS_VERSION = 0x01000000
         private const val MOST_DATA = 256 * 1024
 

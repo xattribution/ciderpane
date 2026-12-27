@@ -1,7 +1,7 @@
 """Draws the icon for both apps: python desktop/icons/draw.py. Needs Pillow, and Edge to turn the vector into pixels."""
 import subprocess, sys, tempfile
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[2]
 EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
@@ -99,3 +99,7 @@ if len(sys.argv) > 1:
     x = 450
     for s in (32, 24, 16): z = at(s).resize((s * 5, s * 5), Image.NEAREST) if s < 32 else at(s).resize((128, 128), Image.NEAREST); sheet.paste(z, (x, 290), z); x += z.width + 14
     sheet.save(sys.argv[1])
+# What a TV's home screen shows.
+banner = side.crop((0, 0, 1, 628)).resize((640, 360)); banner.paste(mug, (32, 62), mug)
+ImageDraw.Draw(banner).text((272, 180), "Ciderpane", font=ImageFont.truetype("seguisb.ttf", 68), fill=FOAM, anchor="lm")
+(res.parent / "drawable-xxxhdpi").mkdir(exist_ok=True); banner.save(res.parent / "drawable-xxxhdpi/banner.png", optimize=True)

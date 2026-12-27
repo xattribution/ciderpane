@@ -2,7 +2,14 @@
 
 # Ciderpane
 
-See and use a Mac from Windows or Android, and an Android phone from Windows.
+See and use your PC, phone, TV and Mac from each other.
+
+| To see and use | From |
+| --- | --- |
+| A Windows PC | another PC, an Android phone, a TV |
+| An Android phone | a PC, another phone, a TV |
+| An Android or Google TV | a PC, a phone, another TV |
+| A Mac | a PC, an Android phone, a TV |
 
 ## A Mac
 
@@ -14,25 +21,41 @@ Through the Screen Sharing that macOS already has. Nothing is installed on the M
 
 **Files** go both ways: drop or paste them onto the Mac's screen, or drag them from there to the strip that appears at the side. Text and pictures are copied and pasted as if it were one computer.
 
-## An Android phone
+## A PC, a phone or a TV
 
-Its screen in a window that changes shape when a foldable is opened or closed, with its sound. The mouse taps, swipes and scrolls, the keyboard types as if it were plugged in, and copied text and files go both ways.
+With its sound. Copied text and files go both ways.
 
-**Once, on the phone:** install Ciderpane, tap "Share this phone" and follow the steps there. They turn on Android's developer options and Wireless debugging, which is what lets an app show and use the whole screen. On Samsung phones, Auto Blocker has to be off.
+**Pair two devices once,** in one of these ways:
 
-**Pair it** in one of these ways:
+- Scan: one device shows a code, a phone scans it. Both apps have it under "Add a device".
+- PIN: give each device its own PIN once. After that, type the PIN of the one you want to see on the one you are at. Nobody has to go to the other room.
 
-- Scan: add a phone in Ciderpane on Windows, tap "Add a computer" on the phone, and point it at the code.
-- PIN: give each device its own PIN once. After that, type the phone's PIN on the PC or the PC's PIN on the phone, without going to the other one.
+The two then know each other, and everything between them is encrypted. At home they find each other. From elsewhere, add the device's Tailscale address: Ciderpane tries the local one first.
 
-The two then know each other, and everything between them is encrypted. Protected video and some banking apps stay black. After the phone restarts, unlock it once by hand.
+### A Windows PC
+
+Turn on "Share this PC". It works with every screen the PC has and starts with Windows if you like. A phone's finger works as a trackpad or touches directly.
+
+Windows shows its lock screen and its questions about administrator rights to nobody else. Ciderpane says so when one is open, and it can't use programs that run as administrator.
+
+### An Android phone
+
+**Once, on the phone:** tap "Share this phone" and follow the steps there. They turn on Android's developer options and Wireless debugging, which is what lets an app show and use the whole screen. On Samsung phones, Auto Blocker has to be off.
+
+The window changes shape when a foldable is opened or closed. Protected video and some banking apps stay black. After the phone restarts, unlock it once by hand.
+
+### An Android or Google TV
+
+The same app, made for the remote. The arrows move a pointer or work as arrow keys, OK clicks, and Back opens a bar with everything else.
+
+**To share the TV's own screen, once:** choose "Share this TV" and follow the steps there. They turn on Network debugging, and the TV asks whether Ciderpane may use it. A phone then shows a remote below the TV's picture. Leave Network debugging on only in a network you trust: other devices there can ask for it too, and the TV asks you each time a new one does.
 
 ## Download
 
 - [Windows installer](https://github.com/xattribution/ciderpane/releases/latest/download/Ciderpane-Setup.exe): Windows 10 or 11, 64-bit. It installs for you alone and needs no administrator.
-- [Android app](https://github.com/xattribution/ciderpane/releases/latest/download/Ciderpane.apk): Android 12 or later. Android asks you to allow installs from your browser the first time.
+- [Android app](https://github.com/xattribution/ciderpane/releases/latest/download/Ciderpane.apk): for phones and TVs with Android 11 or later. Sharing a phone's own screen needs Android 12. Android asks you to allow installs from your browser the first time.
 
-Every version is under [Releases](https://github.com/xattribution/ciderpane/releases). To update, install the new version over the old one: your saved Macs stay.
+Every version is under [Releases](https://github.com/xattribution/ciderpane/releases). To update, install the new version over the old one: your saved devices stay.
 
 ## Build
 
@@ -58,13 +81,13 @@ If Windows complains about long paths, set `CIDERPANE_BUILD_DIR` to a short fold
 | Folder | What it does |
 | --- | --- |
 | `ard`, `ard-session` | Apple's screen sharing protocol, from [Geppetto](https://github.com/rock3r/geppetto-android) (Apache 2.0), with additions for dragging files out of the Mac |
-| `link`, `protocol` | Ciderpane's own protocol for sharing a phone: [what it says](protocol/PROTOCOL.md), with test vectors, and the code for it |
+| `link`, `protocol` | Ciderpane's own protocol for sharing a PC, phone or TV: [what it says](protocol/PROTOCOL.md), with test vectors, and the code for it |
 | `core` | Connecting, reconnecting, saved devices, pairing and screen sizes, for both apps |
 | `desktop` | The Windows app |
 | `android` | The Android app |
 
 ## License
 
-[Apache 2.0](LICENSE). The protocol work is from Geppetto, which builds on Marionette, remotex and rootshell-vnc: see its [NOTICE](licenses/common/licenses/geppetto/NOTICE). The phone's screen is captured by [scrcpy](licenses/common/licenses/scrcpy/NOTICE), and pairing codes are drawn and read by [ZXing](licenses/common/licenses/zxing/NOTICE), both Apache 2.0. The Windows app also carries FFmpeg under the [LGPL](licenses/windows/licenses/ffmpeg/NOTICE).
+[Apache 2.0](LICENSE). The protocol work is from Geppetto, which builds on Marionette, remotex and rootshell-vnc: see its [NOTICE](licenses/common/licenses/geppetto/NOTICE). The screen of a phone or TV is captured by [scrcpy](licenses/common/licenses/scrcpy/NOTICE), and pairing codes are drawn and read by [ZXing](licenses/common/licenses/zxing/NOTICE), both Apache 2.0. The Windows app also carries FFmpeg under the [LGPL](licenses/windows/licenses/ffmpeg/NOTICE).
 
 Ciderpane is not made or endorsed by Apple. Mac and macOS are trademarks of Apple Inc.

@@ -1,5 +1,7 @@
 package app.ciderpane.android.share
 
+import app.ciderpane.android.LinkSession
+import kotlinx.coroutines.runBlocking
 import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
@@ -18,7 +20,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
 
-/** "Send to PC" in the share menu of every app: files, pictures, links and text go to the computer that is viewing this phone. */
+/** In the share menu of every app: files, pictures, links and text go to the device that is seen from here, or else to the one that sees this one. */
 class SendActivity : Activity() {
     private class Opened(val name: String, val type: String?, val source: ParcelFileDescriptor)
 
@@ -41,8 +43,8 @@ class SendActivity : Activity() {
                 opened.isNotEmpty() -> send(app, opened)
                 text.isNullOrEmpty() -> app.say("There is nothing here to send.")
                 else -> app.trying {
-                    app.host().copy(text)
-                    app.say("Copied to ${app.viewer()}. Paste it there.")
+                    app.seen()?.copy(text) ?: app.host().copy(text)
+                    app.say("Copied to ${app.other()}. Paste it there.")
                 }
             }
         }
@@ -64,8 +66,9 @@ class SendActivity : Activity() {
     private fun send(app: CiderpaneApp, opened: List<Opened>) = app.trying {
         val folder = File(cacheDir, "sending-${System.nanoTime()}")
         try {
-            val host = app.host()
-            app.say("Sending to ${app.viewer()}")
+            val seen = app.seen()
+            val host = if (seen == null) app.host() else null
+            app.say("Sending to ${app.other()}")
             val files = opened.mapIndexed { at, one ->
                 val size = one.source.statSize
                 if (size >= 0) return@mapIndexed FileToSend(one.name, size, one.type) { ParcelFileDescriptor.AutoCloseInputStream(one.source) }
@@ -75,8 +78,8 @@ class SendActivity : Activity() {
                 ParcelFileDescriptor.AutoCloseInputStream(one.source).use { from -> copy.outputStream().use(from::copyTo) }
                 FileToSend(one.name, copy.length(), one.type, open = copy::inputStream)
             }
-            host.send(unique(files), Message.Files.Use.Save)
-            app.say(if (files.size == 1) "Sent to ${app.viewer()}" else "Sent ${files.size} files to ${app.viewer()}")
+            if (seen != null) runBlocking { seen.send(unique(files), Message.Files.Use.Save) } else host!!.send(unique(files), Message.Files.Use.Save)
+            app.say(if (files.size == 1) "Sent to ${app.other()}" else "Sent ${files.size} files to ${app.other()}")
         } finally {
             opened.forEach { runCatching { it.source.close() } }
             folder.deleteRecursively()
@@ -95,14 +98,17 @@ class SendActivity : Activity() {
         }
     }
 
-    private fun CiderpaneApp.host() = sharing.host.value ?: throw FilesFailed("Turn on “Share this phone” in Ciderpane first.")
+    private fun CiderpaneApp.host() = sharing.host.value ?: throw FilesFailed("Open the other device in Ciderpane first, then send.")
 
-    private fun CiderpaneApp.viewer() = sharing.host.value?.viewer?.value?.name ?: "the computer"
+    /** The one on this screen just now, behind the app that shares. */
+    private fun CiderpaneApp.seen() = (model.session as? LinkSession)?.takeIf { it.canSend }
+
+    private fun CiderpaneApp.other() = seen()?.device?.name ?: sharing.host.value?.viewer?.value?.name ?: "the other device"
 
     private fun CiderpaneApp.trying(what: () -> Unit) = try {
         what()
     } catch (failure: FilesFailed) {
-        if (failure.isStopped) say("Stopped on the computer") else say(failure.words)
+        if (failure.isStopped) say("Stopped on the other device") else say(failure.words)
     } catch (failure: Exception) {
         Log.i("Ciderpane", "sending failed: ${failure.javaClass.simpleName}")
         say("It couldn't be sent.")
