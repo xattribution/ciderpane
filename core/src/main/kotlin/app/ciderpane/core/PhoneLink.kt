@@ -6,7 +6,6 @@ import app.ciderpane.link.FileToSend
 import app.ciderpane.link.FilesFailed
 import app.ciderpane.link.Identity
 import app.ciderpane.link.Message
-import app.ciderpane.link.PairingFailed
 import app.ciderpane.link.Reach
 import app.ciderpane.link.Viewer
 import app.ciderpane.link.WrongDevice
@@ -14,7 +13,6 @@ import dev.sebastiano.geppetto.session.engine.DecodeStallDetector
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -279,81 +277,4 @@ class PhoneLink(
         const val SAMPLES_PER_SECOND = 48_000
         const val NO_ANSWER = "The phone didn't answer. Check that it's on and that “Share this phone” is turned on in Ciderpane there."
     }
-}
-
-/** Makes a phone and this device known to each other. Both screens show the same digits, and the user confirms them on both. */
-class PhonePairing(
-    private val addresses: List<Address>,
-    private val identity: Identity,
-    private val me: Message.Hello,
-    private val log: (String) -> Unit = {},
-) : AutoCloseable {
-    sealed interface State {
-        data object Connecting : State
-
-        data class Compare(val name: String, val digits: String, val isConfirmed: Boolean) : State
-
-        data class Paired(val phone: Device) : State
-
-        data class Failed(val words: String) : State
-    }
-
-    private val _state = MutableStateFlow<State>(State.Connecting)
-    val state: StateFlow<State> = _state.asStateFlow()
-    private val confirmed = CompletableDeferred<Unit>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    init {
-        scope.launch {
-            _state.value = try {
-                pair()
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: PairingFailed) {
-                State.Failed(
-                    when (failure.why) {
-                        PairingFailed.Why.NotOpen -> "Open “Share this phone” in Ciderpane on the phone, then try again."
-                        PairingFailed.Why.Busy -> "The phone is already pairing with a device. Try again in a moment."
-                        PairingFailed.Why.Declined -> "The phone declined."
-                        PairingFailed.Why.Tampered -> "Something between this computer and the phone changed the pairing. Try again on a network you trust."
-                        PairingFailed.Why.Wrong, PairingFailed.Why.Locked -> "That isn't the phone's PIN."
-                    },
-                )
-            } catch (failure: Exception) {
-                log("pairing failed: $failure")
-                State.Failed("The connection to the phone was lost.")
-            }
-        }
-    }
-
-    private suspend fun pair(): State {
-        val viewer = withTimeoutOrNull(8_000) {
-            try {
-                Viewer.connect(addresses, identity, me, key = null)
-            } catch (failure: CancellationException) {
-                throw failure
-            } catch (failure: Exception) {
-                log("no phone to pair with: $failure")
-                null
-            }
-        } ?: return State.Failed("No phone answered there. Check that “Share this phone” is turned on in Ciderpane on the phone.")
-        try {
-            val name = viewer.host.name.filterNot(Char::isISOControl).trim().take(60).ifEmpty { "Phone" }
-            val key = viewer.pair { digits -> _state.value = State.Compare(name, digits, confirmed.isCompleted) }
-            // The phone has said yes. Only the user can say that it was this phone.
-            confirmed.await()
-            return State.Paired(Device(kind = Kind.Phone, name = name, addresses = listOf(viewer.address), key = key))
-        } finally {
-            viewer.close()
-        }
-    }
-
-    /** The user says that both screens show the same digits. */
-    fun confirm() {
-        confirmed.complete(Unit)
-        val now = _state.value
-        if (now is State.Compare) _state.compareAndSet(now, now.copy(isConfirmed = true))
-    }
-
-    override fun close() = scope.cancel()
 }

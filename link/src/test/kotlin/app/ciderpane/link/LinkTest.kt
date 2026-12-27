@@ -255,7 +255,7 @@ class LinkTest {
         for (obvious in listOf("1234", "4321", "0000", "777777")) assertTrue(PinBook.isObvious(obvious), obvious)
         for (fine in listOf("4821", "1235", "1122")) assertTrue(!PinBook.isObvious(fine), fine)
         assertNull(PairingCode.read("https://example.com"))
-        assertNull(PairingCode.read("CIDERPANE:abc"))
+        assertNull(PairingCode.read("CIDER:abc"))
     }
 
     @Test

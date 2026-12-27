@@ -50,12 +50,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import app.ciderpane.core.Device
-import app.ciderpane.core.Kind
-import app.ciderpane.link.Address
 import app.ciderpane.core.Icon
+import app.ciderpane.core.Kind
+import app.ciderpane.core.PhonePlace
 import app.ciderpane.desktop.AppModel
-import app.ciderpane.desktop.windows.FoundDevice
 import app.ciderpane.desktop.windows.DeviceFinder
+import app.ciderpane.desktop.windows.FoundDevice
+import app.ciderpane.link.Address
+import app.ciderpane.link.PairingCode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private sealed interface Form {
     data object Add : Form
@@ -84,6 +89,23 @@ fun DevicesScreen(
         (event.key == Key.Escape && event.type == KeyEventType.KeyDown && form != null).also { if (it) form = null }
     }) {
         val shown = form ?: if (macs.isEmpty()) Form.Add else null
+        val isAddingPhone = shown is Form.Add && kind == Kind.Phone
+        val phones by produceState<List<FoundDevice>?>(null, isAddingPhone) {
+            while (true) {
+                value = find(Kind.Phone)
+                // Sharing is often turned on only once this page is open.
+                delay(if (isAddingPhone) 1500 else 15_000)
+            }
+        }
+        val code = remember(isAddingPhone) { PairingCode.create() }
+        LaunchedEffect(isAddingPhone) {
+            fun places() = phones.orEmpty().filter { phone -> isAddingPhone || phone.id == null || model.book.devices.value.none { it.key == phone.id } }
+                .map { phone -> PhonePlace(phone.hosts.mapNotNull { Address.parse(it, Kind.Phone.usualPort) }, phone.id) }
+            model.waitForPhones(::places, { code.takeIf { isAddingPhone } }) { phone ->
+                val saved = model.book.addPaired(phone)
+                if (isAddingPhone) launch(Dispatchers.Main) { onOpenPhone(saved) }
+            }
+        }
         if (shown == null) {
             // Centered while there is room, and scrolled when there isn't.
             BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -107,8 +129,8 @@ fun DevicesScreen(
                 }
             }
             IconButton(Icon.Plus, "Add a Mac or phone", { form = Form.Add }, Modifier.align(Alignment.TopEnd).padding(8.dp))
-        } else if (shown is Form.Add && kind == Kind.Phone) {
-            AddPhone(model, { find(Kind.Phone) }, canCancel = macs.isNotEmpty(), onCancel = { form = null }, onKind = { kind = it }, onOpenPhone)
+        } else if (isAddingPhone) {
+            AddPhone(model, phones, PairingCode.text(code), canCancel = macs.isNotEmpty(), onCancel = { form = null }, onKind = { kind = it }, onOpenPhone)
         } else {
             MacForm(shown, model, { find(Kind.Mac) }, canCancel = macs.isNotEmpty(), onCancel = { form = null }, onKind = { kind = it }, onConnect)
         }

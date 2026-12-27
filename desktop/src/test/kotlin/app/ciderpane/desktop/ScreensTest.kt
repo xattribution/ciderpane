@@ -1,5 +1,16 @@
 package app.ciderpane.desktop
 
+import kotlinx.coroutines.flow.first
+import app.ciderpane.link.Screen
+import app.ciderpane.link.PinBook
+import app.ciderpane.link.PairingCode
+import app.ciderpane.link.Outlet
+import app.ciderpane.link.Message
+import app.ciderpane.link.Identity
+import app.ciderpane.link.Host
+import app.ciderpane.link.GuestBook
+import app.ciderpane.core.PhonePairing
+import app.ciderpane.core.CodePicture
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.geometry.Offset
@@ -8,6 +19,7 @@ import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
 import app.ciderpane.core.DisplayRequest
+import app.ciderpane.core.Kind
 import app.ciderpane.core.LinkState
 import app.ciderpane.core.Device
 import app.ciderpane.desktop.ui.DevicesScreen
@@ -34,6 +46,8 @@ class ScreensTest {
     private val output = File(System.getProperty("screens")).apply { mkdirs() }
     private val closing = ArrayList<() -> Unit>()
     private val found = listOf(FoundDevice("Mac mini", listOf("Mac-mini.local", "100.64.0.12")), FoundDevice("Studio", "Studio.local"))
+
+    private fun List<FoundDevice>.of(kind: Kind) = if (kind == Kind.Mac) this else emptyList()
 
     @AfterTest
     fun cleanUp() {
@@ -81,10 +95,10 @@ class ScreensTest {
     @Test
     fun `the first start asks for a Mac`() {
         for (dark in listOf(false, true)) {
-            Stage(1280, 860) { CiderpaneTheme(dark) { DevicesScreen(model(), { found }) { _, _ -> } } }.apply { run() }.shoot("add-${if (dark) "dark" else "light"}")
+            Stage(1280, 860) { CiderpaneTheme(dark) { DevicesScreen(model(), { found.of(it) }) { _, _ -> } } }.apply { run() }.shoot("add-${if (dark) "dark" else "light"}")
         }
-        Stage(480, 640) { CiderpaneTheme(false) { DevicesScreen(model(), { found }) { _, _ -> } } }.apply { run() }.shoot("add-small")
-        Stage(1280, 860) { CiderpaneTheme(true) { DevicesScreen(model(), { found.take(1) }) { _, _ -> } } }.apply { run() }.shoot("add-one")
+        Stage(480, 640) { CiderpaneTheme(false) { DevicesScreen(model(), { found.of(it) }) { _, _ -> } } }.apply { run() }.shoot("add-small")
+        Stage(1280, 860) { CiderpaneTheme(true) { DevicesScreen(model(), { found.take(1).of(it) }) { _, _ -> } } }.apply { run() }.shoot("add-one")
     }
 
     @Test
@@ -119,9 +133,9 @@ class ScreensTest {
 
         model.leave()
         model.book.save(Device(name = "Studio with a rather long name in the office", addresses = listOf(Address("b", 5900)), username = "x"), null)
-        Stage(1280, 860) { CiderpaneTheme(false) { DevicesScreen(model, { found }) { _, _ -> } } }.apply { run(200) }.shoot("list-two")
+        Stage(1280, 860) { CiderpaneTheme(false) { DevicesScreen(model, { found.of(it) }) { _, _ -> } } }.apply { run(200) }.shoot("list-two")
         model.book.devices.value.drop(1).forEach { model.book.remove(it.id) }
-        Stage(1280, 860) { CiderpaneTheme(true) { DevicesScreen(model, { found }) { _, _ -> } } }.apply { run(200) }.shoot("list-one")
+        Stage(1280, 860) { CiderpaneTheme(true) { DevicesScreen(model, { found.of(it) }) { _, _ -> } } }.apply { run(200) }.shoot("list-one")
     }
 
     /** The bar in full screen: shown at first, then hidden, called back where it was, pinned, and moved. */
@@ -193,5 +207,90 @@ class ScreensTest {
         stage.run(8_000) { model.session!!.state.value is LinkState.Ended }
         stage.run(300)
         stage.shoot("wrong-password")
+    }
+
+    /** A phone that shares its screen, with a black picture. */
+    private inner class PretendPhone(name: String) {
+        val pin = PinBook(File(folder, "phone-pin"), { it }, { it })
+        val guests = GuestBook(File(folder, "guests"))
+        private val stage = object : app.ciderpane.link.Stage {
+            override fun hello() = Message.Hello(name = name, kind = "phone")
+            override fun displays() = emptyList<Message.Display>()
+            override fun open(request: Message.Open, outlet: Outlet): Screen = throw java.io.IOException("only for pairing")
+        }
+        private val identity = Identity.create()
+        val host = Host(identity, 0, guests, stage, pin) { }.also { it.start(); closing += it::close }
+        val found = FoundDevice(name, "127.0.0.1:${host.boundPort}").copy(id = identity.id)
+    }
+
+    @Test
+    fun `a phone is added by scanning the code, or by a PIN from either side`() {
+        val phone = PretendPhone("Fold")
+        val model = model()
+        val opened = java.util.concurrent.CopyOnWriteArrayList<Device>()
+        fun page(isDark: Boolean, adds: Kind = Kind.Phone) = Stage(1000, 900) {
+            CiderpaneTheme(isDark) { DevicesScreen(model, { if (it == Kind.Phone) listOf(phone.found) else emptyList() }, adds, { opened += it }) { _, _ -> } }
+        }
+        fun waiting() = phone.host.waiting.value.singleOrNull()
+        fun forget() {
+            phone.guests.guests.value.forEach { phone.host.remove(it.key) }
+            model.book.devices.value.forEach { model.book.remove(it.id) }
+            opened.clear()
+        }
+
+        page(true).apply { run(3000) { waiting() != null }; run(100) }.shoot("phone-add-dark")
+        val light = page(false).apply { run(3000) { waiting() != null }; run(300) }
+        light.shoot("phone-add-light")
+        // What the phone's camera would see.
+        val image = light.scene.render(System.nanoTime()).use(Bitmap::makeFromImage)
+        val gray = ByteArray(1000 * 900) { at -> image.getColor(at % 1000, at / 1000).let { (it shr 8 and 0xFF).toByte() } }
+        val code = PairingCode.read(CodePicture.read(gray, 1000, 900)!!)!!
+        closing.removeLast().invoke()
+        closing.removeLast().invoke()
+
+        // One page only, as in the app: two would show two codes.
+        val shown = page(false).apply { run(3000) { waiting() != null } }
+        val now = shown.scene.render(System.nanoTime()).use(Bitmap::makeFromImage)
+        val scanned = PairingCode.read(CodePicture.read(ByteArray(1000 * 900) { at -> now.getColor(at % 1000, at / 1000).let { (it shr 8 and 0xFF).toByte() } }, 1000, 900)!!)!!
+        assertTrue(scanned != code)
+        phone.host.pair(waiting()!!.key, Message.Pair.Method.Code, scanned)
+        shown.run(2000) { opened.isNotEmpty() }
+        assertEquals("Fold", opened.single().name)
+        assertEquals(1, phone.guests.guests.value.size)
+        forget()
+        closing.removeLast().invoke()
+
+        // This PC's PIN, typed on the phone, while the list or another page is open here.
+        model.pin.set("9076")
+        val list = page(false, Kind.Mac).apply { run(3000) { waiting() != null } }
+        assertEquals(true, waiting()!!.hasPin)
+        phone.host.pair(waiting()!!.key, Message.Pair.Method.Pin, "9076")
+        list.run(2000) { model.book.devices.value.isNotEmpty() }
+        assertEquals("Fold", model.book.devices.value.single().name)
+        forget()
+        closing.removeLast().invoke()
+
+        // The phone's PIN, typed here.
+        phone.pin.set("4821")
+        val pairing = model.pair(listOf(Address("127.0.0.1", phone.host.boundPort)))
+        fun await(isDone: (PhonePairing.State) -> Boolean) = kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeout(5000) { pairing.state.first(isDone) } }
+        await { it is PhonePairing.State.NeedsPin }
+        pairing.enter("0000")
+        val wrong = await { (it as? PhonePairing.State.NeedsPin)?.problem != null }
+        assertEquals("That isn't the PIN of this phone. 4 more tries.", (wrong as PhonePairing.State.NeedsPin).problem)
+        pairing.enter("4821")
+        assertEquals("Fold", (await { it is PhonePairing.State.Paired } as PhonePairing.State.Paired).phone.name)
+        assertEquals(1, phone.guests.guests.value.size)
+
+        // How typing it looks.
+        val typing = page(false).apply { run(1500) }
+        fun click(x: Int, y: Int) {
+            for (type in listOf(PointerEventType.Press, PointerEventType.Release)) {
+                typing.scene.sendPointerEvent(type, Offset(x.toFloat(), y.toFloat()), button = PointerButton.Primary, buttons = PointerButtons(isPrimaryPressed = type == PointerEventType.Press))
+            }
+        }
+        click(500, 606)
+        typing.run(1500)
+        typing.shoot("phone-pin")
     }
 }

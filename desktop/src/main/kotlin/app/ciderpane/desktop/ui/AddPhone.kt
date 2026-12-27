@@ -1,5 +1,6 @@
 package app.ciderpane.desktop.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -23,21 +25,28 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.ciderpane.core.CodePicture
 import app.ciderpane.core.Device
 import app.ciderpane.core.Kind
 import app.ciderpane.core.PhonePairing
 import app.ciderpane.desktop.AppModel
 import app.ciderpane.desktop.windows.FoundDevice
 import app.ciderpane.link.Address
-import kotlinx.coroutines.delay
+import app.ciderpane.link.PinBook
+import kotlin.math.floor
 
 /** What the form adds. */
 @Composable
@@ -56,17 +65,19 @@ internal fun KindChoice(kind: Kind, onKind: (Kind) -> Unit) {
     }
 }
 
-/** Finds a phone that shares its screen, and pairs with it. */
+/** Pairs with a phone that shares its screen: the phone scans the code, or its PIN is typed here. */
 @Composable
 internal fun AddPhone(
     model: AppModel,
-    find: suspend () -> List<FoundDevice>,
+    found: List<FoundDevice>?,
+    code: String,
     canCancel: Boolean,
     onCancel: () -> Unit,
     onKind: (Kind) -> Unit,
     onOpen: (Device) -> Unit,
 ) {
     var pairing by remember { mutableStateOf<PhonePairing?>(null) }
+    var isSettingPin by remember { mutableStateOf(false) }
     DisposableEffect(pairing) {
         val current = pairing
         onDispose { current?.close() }
@@ -79,30 +90,41 @@ internal fun AddPhone(
             val current = pairing
             if (current != null) {
                 Pairing(current, onAgain = { pairing = null }) { phone -> onOpen(model.book.addPaired(phone)) }
+            } else if (isSettingPin) {
+                SetPin(model.pin) { isSettingPin = false }
             } else {
                 KindChoice(Kind.Phone, onKind)
-                Choose(find, canCancel, onCancel) { pairing = model.pair(it) }
+                Code(code, Modifier.align(Alignment.CenterHorizontally))
+                Text("On the phone, open “Share this phone” in Ciderpane, tap “Add a computer” and scan this.")
+                Choose(found, canCancel, onCancel) { pairing = model.pair(it) }
+                ThisPin(model.pin) { isSettingPin = true }
             }
         }
     }
 }
 
+/** Always dark on white, as cameras expect it. */
 @Composable
-private fun Choose(find: suspend () -> List<FoundDevice>, canCancel: Boolean, onCancel: () -> Unit, onPair: (List<Address>) -> Unit) {
-    // Sharing is often turned on only once this page is open.
-    val found by produceState<List<FoundDevice>?>(null) {
-        while (true) {
-            value = find()
-            delay(1500)
+private fun Code(text: String, modifier: Modifier) {
+    val rows = remember(text) { CodePicture.of(text) }
+    Canvas(modifier.size(232.dp).clip(RoundedCornerShape(Radius.control)).background(Color.White).semantics { contentDescription = "Code to scan with the phone" }) {
+        // Whole pixels, so that no hairlines show between the squares.
+        val square = floor(size.width / (rows.size + 8))
+        val start = floor((size.width - square * rows.size) / 2)
+        rows.forEachIndexed { y, row ->
+            row.forEachIndexed { x, isDark -> if (isDark) drawRect(Color.Black, Offset(start + x * square, start + y * square), Size(square, square)) }
         }
     }
+}
+
+@Composable
+private fun Choose(found: List<FoundDevice>?, canCancel: Boolean, onCancel: () -> Unit, onPair: (List<Address>) -> Unit) {
     var typed by remember { mutableStateOf("") }
     val address = Address.parse(typed, Kind.Phone.usualPort)
-    if (found.isNullOrEmpty()) {
-        Text(if (found == null) "Looking for phones" else "Turn on “Share this phone” in Ciderpane on the phone.")
-    } else {
+    if (!found.isNullOrEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            found!!.forEach { phone ->
+            Text("Or use its PIN", Type.strong, modifier = Modifier.padding(bottom = 4.dp))
+            found.forEach { phone ->
                 FoundRow(phone, isSelected = false) { onPair(phone.hosts.mapNotNull { Address.parse(it, Kind.Phone.usualPort) }) }
             }
         }
@@ -116,12 +138,61 @@ private fun Choose(find: suspend () -> List<FoundDevice>, canCancel: Boolean, on
 }
 
 @Composable
+private fun ThisPin(pin: PinBook, onSet: () -> Unit) {
+    val state by pin.state.collectAsState()
+    Box(Modifier.fillMaxWidth().height(1.dp).background(LocalColors.current.fill))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("PIN of this PC", Type.strong, modifier = Modifier.weight(1f))
+        if (state == PinBook.State.Locked) Text("Too many wrong tries", color = LocalColors.current.bad, modifier = Modifier.padding(end = 10.dp))
+        Button(if (state == PinBook.State.Off) "Set" else "Change", onSet)
+    }
+}
+
+@Composable
+private fun SetPin(pin: PinBook, onDone: () -> Unit) {
+    var typed by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    val isPin = PinBook.isPin(typed)
+    val isSet = pin.state.collectAsState().value != PinBook.State.Off
+    fun save() {
+        if (!isPin) return
+        pin.set(typed)
+        onDone()
+    }
+    Text("PIN of this PC", Type.title)
+    Text("Type it on a phone to add this PC there.")
+    Field("${PinBook.LENGTH.first} to ${PinBook.LENGTH.last} digits", typed, { typed = it.filter { digit -> digit in '0'..'9' }.take(PinBook.LENGTH.last) }, focus = focus, onEnter = ::save)
+    if (isPin && PinBook.isObvious(typed)) Text("This is one of the first that anyone would try.", color = LocalColors.current.bad)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (isSet) Button("Remove", { pin.set(null); onDone() })
+        Spacer(Modifier.weight(1f))
+        Button("Cancel", onDone)
+        Button("Save", ::save, isPrimary = true, isEnabled = isPin)
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+}
+
+@Composable
 private fun ColumnScope.Pairing(pairing: PhonePairing, onAgain: () -> Unit, onPaired: (Device) -> Unit) {
     val state by pairing.state.collectAsState()
     val now = state
+    var typed by remember { mutableStateOf("") }
+    val focus = remember { FocusRequester() }
+    fun enter() {
+        if (PinBook.isPin(typed)) pairing.enter(typed)
+    }
     LaunchedEffect(now) { if (now is PhonePairing.State.Paired) onPaired(now.phone) }
     when (now) {
         PhonePairing.State.Connecting -> Text("Connecting to the phone")
+        is PhonePairing.State.NeedsPin -> {
+            Text(now.name, Type.title)
+            Field("PIN of the phone", typed, { typed = it.filter { digit -> digit in '0'..'9' }.take(PinBook.LENGTH.last) }, isPassword = true, focus = focus, onEnter = ::enter)
+            if (now.problem != null) Text(now.problem!!, color = LocalColors.current.bad)
+            LaunchedEffect(now.problem) {
+                typed = ""
+                focus.requestFocus()
+            }
+        }
         is PhonePairing.State.Compare -> {
             Text(if (now.isConfirmed) "Tap Allow on ${now.name}" else "Does ${now.name} show this number?")
             Text(now.digits, Type.digits, modifier = Modifier.align(Alignment.CenterHorizontally))
@@ -132,6 +203,10 @@ private fun ColumnScope.Pairing(pairing: PhonePairing, onAgain: () -> Unit, onPa
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Spacer(Modifier.weight(1f))
         when (now) {
+            is PhonePairing.State.NeedsPin -> {
+                Button("Cancel", onAgain)
+                Button(if (now.isChecking) "Checking" else "Pair", ::enter, isPrimary = true, isEnabled = PinBook.isPin(typed) && !now.isChecking)
+            }
             is PhonePairing.State.Compare -> {
                 Button(if (now.isConfirmed) "Cancel" else "No, it's different", onAgain)
                 if (!now.isConfirmed) Button("Yes, it's the same", pairing::confirm, isPrimary = true)

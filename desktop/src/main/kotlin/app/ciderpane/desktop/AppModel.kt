@@ -9,15 +9,20 @@ import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.Device
 import app.ciderpane.core.DeviceBook
 import app.ciderpane.core.PhonePairing
+import app.ciderpane.core.PhonePlace
+import app.ciderpane.core.PhoneWaiting
 import app.ciderpane.core.SecretBox
 import app.ciderpane.desktop.windows.ClipboardBridge
 import app.ciderpane.desktop.windows.DeviceFinder
 import app.ciderpane.desktop.windows.Explorer
 import app.ciderpane.link.Address
 import app.ciderpane.link.Identity
+import app.ciderpane.link.PinBook
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.Connector
 import java.io.File
 import java.util.Properties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image
 
 /** The choices that hold for every Mac. */
@@ -95,7 +100,19 @@ class AppModel(
         }
     }
 
-    fun pair(addresses: List<Address>) = PhonePairing(addresses, identity, PhoneSession.thisPc(), log::write)
+    /** What to type on a phone to pair it with this PC from there. */
+    val pin = PinBook(File(folder, "pin"), secrets::seal, secrets::open)
+
+    private fun thisPc() = PhoneSession.thisPc().copy(pin = pin.state.value == PinBook.State.On)
+
+    fun pair(addresses: List<Address>) = PhonePairing(addresses, identity, thisPc(), log::write)
+
+    /** Lets the phones at [places] pair with this PC from their side, until it is canceled. */
+    suspend fun waitForPhones(places: () -> List<PhonePlace>, code: () -> String?, onPaired: (Device) -> Unit) {
+        // Making or reading the key takes a moment.
+        val identity = withContext(Dispatchers.IO) { identity }
+        PhoneWaiting(identity, ::thisPc, pin, { key -> book.devices.value.any { it.key == key } }, log::write).run(places, code, onPaired)
+    }
 
     fun open(phone: Device) {
         session?.close()

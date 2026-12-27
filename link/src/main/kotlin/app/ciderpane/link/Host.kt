@@ -368,10 +368,12 @@ class Host(
         /** Until someone here pairs with it, or it goes. */
         private fun waitHere() {
             connection.setPatience(WAITING_MS)
-            if (waiters.size >= MOST_WAITING || waiters.putIfAbsent(connection.peer, this) != null) {
+            if (waiters.size >= MOST_WAITING && !waiters.containsKey(connection.peer)) {
                 connection.send(Message.Pair(Message.Pair.Step.Busy))
                 return
             }
+            // Here again, before its last visit was found to be over.
+            waiters.put(connection.peer, this)?.connection?.end()
             showWaiting()
             while (true) {
                 when (val message = connection.receive()) {

@@ -175,11 +175,14 @@ class PinBook(private val file: File, private val seal: (ByteArray) -> ByteArray
 
 /** The code that one device shows and another scans: used once, and short, so that a camera reads it at once. */
 object PairingCode {
-    private const val PREFIX = "CIDERPANE:"
+    private const val PREFIX = "CIDER:"
     private const val LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
-    /** 130 bits. */
-    private const val LENGTH = 26
+    /**
+     * 70 bits, which is far more than a secret needs that can only be guessed once per connection. With the prefix it
+     * fits the smallest QR code, the only size without an inner mark that readers can take for another part of the code.
+     */
+    private const val LENGTH = 14
 
     fun create(): String = SecureRandom().let { random -> String(CharArray(LENGTH) { LETTERS[random.nextInt(LETTERS.length)] }) }
 

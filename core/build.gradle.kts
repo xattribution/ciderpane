@@ -10,6 +10,7 @@ dependencies {
     api(project(":link"))
     api(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.zxing)
     testImplementation(libs.junit)
     testImplementation(kotlin("test-junit"))
 }
