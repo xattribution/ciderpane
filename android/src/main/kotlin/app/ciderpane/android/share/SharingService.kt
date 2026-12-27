@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -21,6 +22,7 @@ import app.ciderpane.android.CiderpaneApp
 import app.ciderpane.android.MainActivity
 import app.ciderpane.android.R
 import app.ciderpane.android.adb.WirelessDebugging
+import app.ciderpane.link.Guest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +32,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -61,6 +64,7 @@ class SharingService : Service() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).run {
             createNotificationChannel(NotificationChannel(CHANNEL, "Sharing this phone", NotificationManager.IMPORTANCE_LOW))
+            createNotificationChannel(NotificationChannel(ADDED_CHANNEL, "Computers added with the PIN", NotificationManager.IMPORTANCE_HIGH))
             createNotificationChannel(NotificationChannel(SETUP_CHANNEL, "Setting up sharing", NotificationManager.IMPORTANCE_HIGH))
         }
         scope.launch {
@@ -69,6 +73,7 @@ class SharingService : Service() {
                 getSystemService(NotificationManager::class.java).notify(ID, notification(who?.name, state, step))
             }
         }
+        scope.launch { app.sharing.host.flatMapLatest { it?.letIn ?: emptyFlow() }.collect(::tellAbout) }
         scope.launch {
             // Without this, Wi-Fi naps between packets, which shows as stutter.
             val wifi = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "ciderpane")
@@ -85,11 +90,26 @@ class SharingService : Service() {
         if (Build.VERSION.SDK_INT >= 34) startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(ID, notification)
         when (intent?.action) {
             DISCONNECT -> app.sharing.host.value?.disconnect()
+            REMOVE -> intent.data?.schemeSpecificPart?.let { key ->
+                app.sharing.remove(key)
+                getSystemService(NotificationManager::class.java).cancel(key, ADDED_ID)
+            }
             SET_UP -> waitForCode()
             CODE -> RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)?.let { pair(it.filter(Char::isDigit).toString()) }
         }
         if (app.sharing.isOn) app.sharing.run() else if (setup.value == null) stopSelf()
         return START_STICKY
+    }
+
+    /** Nobody has to be at the phone for the PIN, so it says who used it. */
+    private fun tellAbout(guest: Guest) {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val remove = Intent(this, SharingService::class.java).setAction(REMOVE).setData(Uri.fromParts("guest", guest.key, null))
+        val notification = Notification.Builder(this, ADDED_CHANNEL).setSmallIcon(R.drawable.ic_mug_plain).setContentIntent(open).setAutoCancel(true)
+            .setContentTitle("${guest.name} was added with the PIN").setContentText("It can see and control this phone.")
+            .addAction(Notification.Action.Builder(null as Icon?, "Remove", PendingIntent.getForegroundService(this, 3, remove, PendingIntent.FLAG_IMMUTABLE)).build())
+            .build()
+        getSystemService(NotificationManager::class.java).notify(guest.key, ADDED_ID, notification)
     }
 
     private fun waitForCode() {
@@ -162,6 +182,9 @@ class SharingService : Service() {
         private const val CHANNEL = "sharing"
         private const val SETUP_CHANNEL = "setup"
         private const val DISCONNECT = "disconnect"
+        private const val REMOVE = "remove"
+        private const val ADDED_CHANNEL = "added"
+        private const val ADDED_ID = 2
         private const val SET_UP = "set up"
         private const val CODE = "code"
 

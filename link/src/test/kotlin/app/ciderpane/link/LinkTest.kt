@@ -213,9 +213,14 @@ class LinkTest {
         val scanned = PairingCode.read(PairingCode.text(code))!!
         val other = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { why { host.pair(pc.id, Message.Pair.Method.Code, PairingCode.create()) } }
         assertEquals(PairingFailed.Why.Wrong, other.first)
+        // Another device waits too. Which of them shows the code comes out by asking both.
+        val stranger = Identity.create()
+        val also = async { runCatching { connect(stranger, key = null, name = "TV").waitToBePaired(null) { null } } }
         val before = System.nanoTime()
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.pair(pc.id, Message.Pair.Method.Code, scanned) }
+        assertEquals(pc.id, host.pairByCode(scanned)?.key)
         withTimeout(3000) { done.await() }
+        assertEquals(null, host.pairByCode(PairingCode.create(), 300))
+        also.cancel()
         println("paired by code in ${(System.nanoTime() - before) / 1_000_000} ms")
         assertEquals(true, connect().host.paired)
     }

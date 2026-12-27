@@ -21,12 +21,12 @@ import app.ciderpane.android.helper.HelperProvider
 import app.ciderpane.android.helper.IHelper
 import app.ciderpane.core.Kind
 import app.ciderpane.link.Address
-import app.ciderpane.link.Guest
 import app.ciderpane.link.GuestBook
 import app.ciderpane.link.Host
 import app.ciderpane.link.Identity
 import app.ciderpane.link.Message
 import app.ciderpane.link.Outlet
+import app.ciderpane.link.PinBook
 import app.ciderpane.link.Reach
 import app.ciderpane.link.Screen
 import app.ciderpane.link.Stage
@@ -69,6 +69,9 @@ class Sharing(private val app: CiderpaneApp) {
     private val identity by lazy { identity("link", Identity::create) }
     private val adb by lazy { Adb(identity("debugging", Adb::newIdentity)) }
     val guests = GuestBook(File(folder, "viewers.json"))
+
+    /** What to type on a computer to pair it with this phone from there. */
+    val pin = PinBook(File(folder, "pin"), KeystoreSecrets::seal, KeystoreSecrets::open)
 
     private val _state = MutableStateFlow(State.Off)
     val state: StateFlow<State> = _state.asStateFlow()
@@ -130,11 +133,11 @@ class Sharing(private val app: CiderpaneApp) {
     }
 
     /** The device has to be paired again before it can see this phone. */
-    fun remove(guest: Guest) = _host.value?.remove(guest.key) ?: guests.remove(guest.key)
+    fun remove(key: String) = _host.value?.remove(key) ?: guests.remove(key)
 
     private suspend fun openHost() {
         while (_host.value == null) {
-            val host = Host(identity, Kind.Phone.usualPort, guests, PhoneStage(), ::log)
+            val host = Host(identity, Kind.Phone.usualPort, guests, PhoneStage(), pin, ::log)
             try {
                 host.start()
                 _host.value = host

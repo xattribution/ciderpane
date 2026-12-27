@@ -7,12 +7,14 @@ import app.ciderpane.desktop.windows.ClipboardBridge
 import app.ciderpane.link.Address
 import app.ciderpane.link.Identity
 import app.ciderpane.link.Message
+import app.ciderpane.link.PinBook
 import java.awt.datatransfer.Clipboard
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlin.io.path.createTempDirectory
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlinx.coroutines.launch
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Rect
@@ -252,6 +254,91 @@ class RealPhoneTest {
         shell("cmd device_state state reset")
     }
 
+    private fun shareOnPhone() {
+        session.close()
+        share("--ez clear true")
+        shell("cmd device_state state 0; am start -n app.ciderpane/app.ciderpane.android.MainActivity")
+        Thread.sleep(1500)
+        if ("Can see and control it" !in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml")) press("Share this phone")
+        Thread.sleep(700)
+    }
+
+    private fun shootPhone(name: String) {
+        shell("screencap -d ${shell("dumpsys SurfaceFlinger --display-id | grep -oE '^Display [0-9]+' | grep -oE '[0-9]+' | tail -1")} -p /sdcard/s.png")
+        run("pull", "/sdcard/s.png", File(output, "$name.png").path)
+    }
+
+    /** Waits at the phone as the PC does, until [act] on the phone has paired them. */
+    private fun waitingAtPhone(pin: PinBook, code: String?, act: () -> Unit): Device {
+        var paired: Device? = null
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default)
+        val waiting = app.ciderpane.core.PhoneWaiting(identity, { PhoneSession.thisPc().copy(pin = pin.state.value == PinBook.State.On) }, pin, { false }, log::add)
+        val job = scope.launch { waiting.run({ listOf(app.ciderpane.core.PhonePlace(listOf(Address("127.0.0.1", PORT)), null)) }, { code }) { paired = it } }
+        try {
+            act()
+            waitFor("the pairing") { paired != null }
+        } finally {
+            job.cancel()
+        }
+        return paired!!
+    }
+
+    /** The phone's camera has to see [CODE], as the emulator's does with -camera-back imagefile. */
+    @Test
+    fun `is paired by the code that its camera sees`() {
+        assumeTrue(System.getenv("CIDERPANE_SCANS") != null)
+        shareOnPhone()
+        val nobody = PinBook(File(folder, "none"), { it }, { it })
+        var opened = 0L
+        val phone = waitingAtPhone(nobody, CODE) {
+            press("Add a computer")
+            opened = System.nanoTime()
+        }
+        println("scanned and paired ${(System.nanoTime() - opened) / 1_000_000} ms after the camera was opened")
+        assertEquals(phoneKey(), phone.key)
+        Thread.sleep(500)
+        shootPhone("scanned")
+        assertTrue("Remove ${PhoneSession.thisPc().name}" in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml"))
+        open()
+    }
+
+    @Test
+    fun `is paired by a PIN from either side`() {
+        shareOnPhone()
+        press("PIN of this phone")
+        Thread.sleep(700)
+        press("4 to 12 digits")
+        shell("input text 4821")
+        shootPhone("pin")
+        press("Save")
+        val pairing = app.ciderpane.core.PhonePairing(listOf(Address("127.0.0.1", PORT)), identity, PhoneSession.thisPc(), log::add)
+        waitFor("being asked for the PIN") { pairing.state.value is app.ciderpane.core.PhonePairing.State.NeedsPin }
+        pairing.enter("4822")
+        waitFor("a refusal") { (pairing.state.value as? app.ciderpane.core.PhonePairing.State.NeedsPin)?.problem != null }
+        pairing.enter("4821")
+        waitFor("the phone's PIN") { pairing.state.value is app.ciderpane.core.PhonePairing.State.Paired }
+        Thread.sleep(700)
+        shootPhone("let-in")
+        press("Remove ${PhoneSession.thisPc().name}")
+
+        val mine = PinBook(File(folder, "pin"), { it }, { it }).apply { set("9076") }
+        val phone = waitingAtPhone(mine, null) {
+            press("Add a computer")
+            Thread.sleep(1500)
+            shootPhone("waiting")
+            press(PhoneSession.thisPc().name)
+            Thread.sleep(700)
+            press("PIN of this computer")
+            shell("input text 9076")
+            press("Pair")
+        }
+        assertEquals(phoneKey(), phone.key)
+        press("PIN of this phone")
+        Thread.sleep(700)
+        press("Remove")
+        open()
+    }
+
     private fun waitFor(what: String, isSo: () -> Boolean) {
         val end = System.nanoTime() + 10_000_000_000
         while (!isSo()) {
@@ -270,5 +357,6 @@ class RealPhoneTest {
 
     private companion object {
         const val PORT = 47699
+        const val CODE = "ABCDEFGHIJKLMN"
     }
 }

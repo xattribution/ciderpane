@@ -17,12 +17,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -200,6 +204,32 @@ class Host(
      */
     fun pair(key: String, method: Message.Pair.Method, secret: String): Guest =
         (waiters[key] ?: throw IOException("nobody waits with this key")).prove(method, secret)
+
+    /**
+     * Pairs with whichever device shows this [code], also when it is found only in a moment. Null when none does.
+     * Trying it on the wrong device tells that one nothing.
+     */
+    suspend fun pairByCode(code: String, milliseconds: Long = 15_000): Guest? = withTimeoutOrNull(milliseconds) {
+        coroutineScope {
+            val paired = CompletableDeferred<Guest>()
+            val tried = ConcurrentHashMap.newKeySet<String>()
+            val trying = launch {
+                waiting.collect { devices ->
+                    for (device in devices) if (tried.add(device.key)) launch {
+                        try {
+                            paired.complete(blocking(Closeable {}) { pair(device.key, Message.Pair.Method.Code, code) })
+                        } catch (_: PairingFailed) {
+                            log("a waiting device doesn't show this code")
+                        } catch (_: IOException) {
+                            // It may come back.
+                            tried -= device.key
+                        }
+                    }
+                }
+            }
+            paired.await().also { trying.cancel() }
+        }
+    }
 
     /** Takes a viewer off the list, and off this screen. */
     fun remove(key: String) {

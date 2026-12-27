@@ -289,7 +289,7 @@ class ScreensTest {
                 typing.scene.sendPointerEvent(type, Offset(x.toFloat(), y.toFloat()), button = PointerButton.Primary, buttons = PointerButtons(isPrimaryPressed = type == PointerEventType.Press))
             }
         }
-        click(500, 606)
+        click(500, 545)
         typing.run(1500)
         typing.shoot("phone-pin")
     }

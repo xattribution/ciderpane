@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -96,6 +97,12 @@ fun ShareScreen(sharing: Sharing, onBack: () -> Unit) {
     val state by sharing.state.collectAsState()
     val host by sharing.host.collectAsState()
     var progress by remember { mutableStateOf(progress(context, sharing)) }
+    var isAdding by remember { mutableStateOf(false) }
+    val open = host
+    if (isAdding && open != null) {
+        BackHandler { isAdding = false }
+        return AddComputer(open) { isAdding = false }
+    }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
@@ -136,7 +143,7 @@ fun ShareScreen(sharing: Sharing, onBack: () -> Unit) {
                     Switch(isOn, null)
                 }
             }
-            if (!progress.done) Steps(progress) else if (state != Sharing.State.Off) Computers(sharing, host)
+            if (!progress.done) Steps(progress) else if (state != Sharing.State.Off) Computers(sharing, host) { isAdding = true }
         }
     }
     host?.let { PairingSheet(it) }
@@ -151,7 +158,7 @@ private fun words(state: Sharing.State, isSetUp: Boolean) = when (state) {
 }
 
 @Composable
-private fun Section(title: String? = null, content: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun Section(title: String? = null, content: @Composable ColumnScope.() -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     if (title != null) Text(title, Modifier.padding(start = 4.dp), fontWeight = FontWeight.SemiBold)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surface), content = content)
 }
@@ -222,7 +229,7 @@ private fun Context.openDeveloperOptions(setting: String) {
     open(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).putExtra(key, setting).putExtra(":settings:show_fragment_args", Bundle().apply { putString(key, setting) }))
 }
 
-private fun Context.open(intent: Intent) {
+internal fun Context.open(intent: Intent) {
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
     try {
         startActivity(intent)
@@ -234,20 +241,27 @@ private fun Context.open(intent: Intent) {
 // Who may see this phone
 
 @Composable
-private fun Computers(sharing: Sharing, host: Host?) {
+private fun Computers(sharing: Sharing, host: Host?, onAdd: () -> Unit) {
     val guests by sharing.guests.guests.collectAsState()
     val viewer by remember(host) { host?.viewer ?: MutableStateFlow(null) }.collectAsState()
     Section("Can see and control it") {
-        if (guests.isEmpty()) Text("No computer yet. In Ciderpane on Windows, add a phone while this page is open.", Modifier.padding(16.dp))
         guests.forEach { guest ->
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 IconImage(Icon.Screen)
                 Text(guest.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (viewer?.key == guest.key) Text("Viewing now", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                IconButton({ sharing.remove(guest) }) { IconImage(Icon.Close, Modifier.semantics { contentDescription = "Remove ${guest.name}" }) }
+                IconButton({ sharing.remove(guest.key) }) { IconImage(Icon.Close, Modifier.semantics { contentDescription = "Remove ${guest.name}" }) }
             }
         }
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onAdd).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconImage(Icon.Plus)
+            Text("Add a computer", fontWeight = FontWeight.SemiBold)
+        }
     }
+    ThisPin(sharing.pin)
     var addresses by remember { mutableStateOf(sharing.addresses()) }
     LaunchedEffect(Unit) {
         while (true) {
