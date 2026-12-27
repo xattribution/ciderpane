@@ -8,14 +8,20 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.Optional
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -96,8 +102,22 @@ class Host(
     private val port: Int,
     private val guests: GuestBook,
     private val stage: Stage,
+    /** The PIN that lets another device in without anyone here. */
+    private val pin: PinBook? = null,
     private val log: (String) -> Unit,
 ) : Closeable {
+    /** A device nearby that this one can be paired with from here. */
+    data class Waiting(val key: String, val name: String, val kind: String, val hasPin: Boolean)
+
+    private val _waiting = MutableStateFlow<List<Waiting>>(emptyList())
+    val waiting: StateFlow<List<Waiting>> = _waiting.asStateFlow()
+    private val waiters = ConcurrentHashMap<String, Visit>()
+
+    private val _letIn = MutableSharedFlow<Guest>(extraBufferCapacity = 4)
+
+    /** Devices that were paired with the PIN, when perhaps nobody was looking here. */
+    val letIn: SharedFlow<Guest> = _letIn.asSharedFlow()
+
     /** Someone who wants to pair, and what both screens show. */
     class Request internal constructor(val name: String, val digits: String, private val answers: ArrayBlockingQueue<Boolean>) {
         fun allow() {
@@ -164,12 +184,22 @@ class Host(
             }
         }
         thread(name = "link ping", isDaemon = true) {
+            var turns = 0L
             while (!server.isClosed) {
-                visits.forEach { it.connection.send(Message.Ping(false, System.nanoTime() / 1000)) }
+                // Those that only wait hear less, so that they don't keep this device awake.
+                val all = if (turns++ % WAITING_TURNS == 0L) visits + waiters.values else visits
+                all.forEach { it.connection.send(Message.Ping(false, System.nanoTime() / 1000)) }
                 Thread.sleep(PING_MS)
             }
         }
     }
+
+    /**
+     * Pairs with the device that is [Waiting] with this [key] and has [secret], which is its PIN or the code it shows.
+     * Blocks, and throws [PairingFailed], or an [IOException] when the device is gone.
+     */
+    fun pair(key: String, method: Message.Pair.Method, secret: String): Guest =
+        (waiters[key] ?: throw IOException("nobody waits with this key")).prove(method, secret)
 
     /** Takes a viewer off the list, and off this screen. */
     fun remove(key: String) {
@@ -197,6 +227,7 @@ class Host(
         server.close()
         takesRequests = false
         disconnect()
+        waiters.values.forEach { it.connection.end() }
     }
 
     private fun visit(socket: Socket) {
@@ -213,6 +244,7 @@ class Host(
             log("a viewer is gone: $failure")
         } finally {
             visits -= visit
+            visit.stopWaiting()
             visit.stopShowing()
             visit.files.close()
             connection.end()
@@ -226,6 +258,12 @@ class Host(
             private set
         val files = FileMover(connection, stage::receive)
         private var screen: Screen? = null
+        private var hello: Message.Hello? = null
+
+        /** What the other side says while this one is pairing with it. An empty place means that it is gone. */
+        private val answers = LinkedBlockingQueue<Optional<Message.Pair>>()
+        private fun answer(milliseconds: Long): Message.Pair =
+            (answers.poll(milliseconds, TimeUnit.MILLISECONDS) ?: Optional.empty()).orElseThrow { IOException("no answer while pairing") }
 
         @Volatile
         private var stream = 0
@@ -235,11 +273,14 @@ class Host(
             val hello = connection.receive() as? Message.Hello ?: throw BadMessage("no hello")
             name = hello.name.filterNot(Char::isISOControl).trim().take(60).ifEmpty { "A device" }
             abilities = hello.abilities
+            this.hello = hello
             val isKnown = connection.peer in guests
-            connection.send(stage.hello().let { if (isKnown) it.copy(paired = true) else it.copy(paired = false, addresses = emptyList()) })
+            connection.send(stage.hello().copy(pin = pin?.state?.value == PinBook.State.On).let { if (isKnown) it.copy(paired = true) else it.copy(paired = false, addresses = emptyList()) })
             if (!isKnown) {
                 connection.setPatience(PAIRING_MS)
-                return pair(connection.receive())
+                // Again after a wrong PIN.
+                while (!pair(connection.receive())) Unit
+                return
             }
             connection.setPatience(SILENCE_MS)
             visits += this
@@ -259,7 +300,8 @@ class Host(
                 Message.Close -> stopShowing()
                 // It is known here, but the other side has forgotten this device.
                 is Message.Pair -> {
-                    pair(message)
+                    var next: Message = message
+                    while (!pair(next)) next = connection.receive()
                     throw BadMessage("paired again")
                 }
                 Message.Keyframe -> screen?.keyframe()
@@ -301,8 +343,67 @@ class Host(
             }
         }
 
-        /** Afterwards the viewer connects again, as one that is known. */
-        private fun pair(first: Message) {
+        /** Afterwards the viewer connects again, as one that is known. False when it may try once more. */
+        private fun pair(first: Message): Boolean {
+            when ((first as? Message.Pair)?.step) {
+                Message.Pair.Step.Prove -> return hold(first)
+                Message.Pair.Step.Wait -> waitHere()
+                else -> compare(first)
+            }
+            return true
+        }
+
+        private fun saveGuest() = Guest(connection.peer, name).also(guests::add)
+
+        private fun hold(first: Message.Pair): Boolean {
+            // A PIN is short. It is only for people who are already on the same network.
+            val isNear = connection.address.reach != Reach.Remote
+            val pairing = SecretPairing(identity.id, connection.peer, connection::send) { connection.receive() as? Message.Pair ?: throw BadMessage("expected an answer") }
+            val isRight = pairing.hold(first, pin.takeIf { isNear }, code = null) { saveGuest() }
+            log(if (isRight) "$name was paired with the PIN" else "$name didn't know the PIN")
+            if (isRight) _letIn.tryEmit(Guest(connection.peer, name))
+            return isRight
+        }
+
+        /** Until someone here pairs with it, or it goes. */
+        private fun waitHere() {
+            connection.setPatience(WAITING_MS)
+            if (waiters.size >= MOST_WAITING || waiters.putIfAbsent(connection.peer, this) != null) {
+                connection.send(Message.Pair(Message.Pair.Step.Busy))
+                return
+            }
+            showWaiting()
+            while (true) {
+                when (val message = connection.receive()) {
+                    is Message.Pair -> answers.offer(Optional.of(message))
+                    is Message.Ping -> if (!message.isAnswer) connection.send(message.copy(isAnswer = true))
+                    else -> Unit
+                }
+            }
+        }
+
+        fun stopWaiting() {
+            answers.offer(Optional.empty())
+            if (waiters.remove(connection.peer, this)) showWaiting()
+        }
+
+        private fun showWaiting() = synchronized(waiters) {
+            _waiting.value = waiters.values.map { Waiting(it.connection.peer, it.name, it.hello?.kind.orEmpty(), it.hello?.pin == true) }.sortedBy { it.name.lowercase() }
+        }
+
+        @Synchronized
+        fun prove(method: Message.Pair.Method, secret: String): Guest {
+            answers.clear()
+            SecretPairing(identity.id, connection.peer, connection::send) { answer(ANSWER_MS) }.prove(method, secret)
+            val guest = saveGuest()
+            // Only now it may connect again.
+            connection.end(Message.Pair(Message.Pair.Step.Allowed))
+            log("paired with $name")
+            return guest
+        }
+
+        /** Both screens show digits, and the person says here that they are the same. */
+        private fun compare(first: Message) {
             connection.setPatience(PAIRING_MS)
             val ask = numberIn(first, Message.Pair.Step.Ask)
             fun answer(step: Message.Pair.Step) = connection.send(Message.Pair(step))
@@ -367,6 +468,10 @@ class Host(
         const val MOST_VISITORS = 8
         const val NO_VIEWER = "Open this phone in Ciderpane on the computer first, then send."
         const val PAIRING_MS = 120_000
+        const val MOST_WAITING = 4
+        const val WAITING_TURNS = 10L
+        const val WAITING_MS = 70_000
+        const val ANSWER_MS = 8_000L
         const val BETWEEN_REQUESTS_NS = 1_000_000_000L
     }
 }

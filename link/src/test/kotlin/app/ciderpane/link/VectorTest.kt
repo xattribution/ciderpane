@@ -75,6 +75,24 @@ class VectorTest {
     }
 
     @Test
+    fun `pairing with a secret gives the document's proofs`() {
+        fun fixed(bytes: ByteArray) = object : java.security.SecureRandom() {
+            override fun nextBytes(into: ByteArray) { bytes.copyInto(into) }
+        }
+        for (vector in read("secret-pairing.json").jsonArray.map { it.jsonObject }) {
+            val prover = vector.text("prover").fromHex()
+            val holder = vector.text("holder").fromHex()
+            val secret = "ciderpane ${vector.text("method")} 1${vector.text("secret")}".encodeToByteArray()
+            val first = Spake2(true, prover, holder, secret, fixed(vector.text("proverRandom").fromHex()))
+            val second = Spake2(false, holder, prover, secret, fixed(vector.text("holderRandom").fromHex()))
+            assertEquals(vector.text("prove"), first.message.toHex())
+            assertEquals(vector.text("answer"), second.message.toHex())
+            assertEquals(vector.text("confirm"), SecretPairing.proof(second.key(first.message), isProver = true).toHex())
+            assertEquals(vector.text("allowed"), SecretPairing.proof(first.key(second.message), isProver = false).toHex())
+        }
+    }
+
+    @Test
     fun `an id is the hash of the key in the certificate`() {
         val vector = read("identity.json").jsonObject
         assertEquals(vector.text("id"), readCertificate(vector.text("certificate").fromHex()).publicKey.id)

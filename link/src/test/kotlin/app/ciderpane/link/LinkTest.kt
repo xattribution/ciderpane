@@ -18,6 +18,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
@@ -85,8 +86,11 @@ class LinkTest {
     private val stage = FakeStage()
     private val guests = GuestBook(File(folder, "guests.json"))
     private val phone = Identity.create()
+    private fun pins(name: String) = PinBook(File(folder, name), { it.reversedArray() }, { it.reversedArray() })
+    private val phonePin = pins("phone")
+    private val pcPin = pins("pc")
     private val notes = CopyOnWriteArrayList<String>()
-    private val host = Host(phone, 0, guests, stage) { notes += it }.also { it.start() }
+    private val host = Host(phone, 0, guests, stage, phonePin) { notes += it }.also { it.start() }
     private val pc = Identity.create()
     private val me = Message.Hello(name = "Desk PC", kind = "pc", abilities = listOf("files"))
     private val here get() = listOf(Address("127.0.0.1", host.boundPort))
@@ -139,6 +143,119 @@ class LinkTest {
         answer.await()
         assertEquals(PairingFailed.Why.Busy, why())
         assertEquals(emptyList(), guests.guests.value)
+    }
+
+    private suspend fun waiting(): Host.Waiting = withTimeout(3000) {
+        while (host.waiting.value.isEmpty()) kotlinx.coroutines.delay(5)
+        host.waiting.value.single()
+    }
+
+    private fun why(block: () -> Unit): Pair<PairingFailed.Why, Int> = assertFailsWith<PairingFailed> { block() }.let { it.why to it.left }
+
+    @Test
+    fun `the phone's PIN typed on the computer pairs them`() = runBlocking {
+        assertEquals(false, connect(key = null).host.pin)
+        assertEquals(PairingFailed.Why.NotOpen to 0, why { runBlocking { connect(key = null).pair("4821") } })
+        phonePin.set("4821")
+        val stranger = connect(key = null)
+        assertTrue(stranger.host.pin)
+        // Wrong once, and then right on the same connection.
+        assertEquals(PairingFailed.Why.Wrong to 4, why { runBlocking { stranger.pair("4822") } })
+        assertEquals(emptyList(), guests.guests.value)
+        val letIn = async { host.letIn.first() }
+        kotlinx.coroutines.yield()
+        stranger.pair("4821")
+        assertEquals(Guest(pc.id, "Desk PC"), withTimeout(3000) { letIn.await() })
+        assertEquals(true, connect().host.paired)
+        assertEquals(5, phonePin.triesLeft)
+    }
+
+    @Test
+    fun `after five wrong PINs none is right, also after a restart, until it is set again`() = runBlocking {
+        phonePin.set("4821")
+        for (left in 4 downTo 0) assertEquals(PairingFailed.Why.Wrong to left, why { runBlocking { connect(Identity.create(), key = null).pair("000$left") } })
+        assertEquals(PairingFailed.Why.Locked to 0, why { runBlocking { connect(key = null).pair("4821") } })
+        assertEquals(PinBook.State.Locked, pins("phone").state.value)
+        assertEquals(false, connect(key = null).host.pin)
+        phonePin.set("4821")
+        connect(key = null).pair("4821")
+    }
+
+    @Test
+    fun `going away in the middle of a guess costs a try`() {
+        phonePin.set("4821")
+        val stranger = connect(key = null)
+        stranger.send(Message.Pair(Message.Pair.Step.Prove, Spake2(true, pc.id.fromHex(), phone.id.fromHex(), ByteArray(1)).message.toHex(), Message.Pair.Method.Pin))
+        assertEquals(Message.Pair.Step.Answer, stranger.next<Message.Pair>().step)
+        stranger.close()
+        assertEquals(4, phonePin.triesLeft)
+    }
+
+    @Test
+    fun `the computer's PIN typed on the phone pairs them`() = runBlocking {
+        pcPin.set("9076")
+        val viewer = runBlocking { Viewer.connect(here, pc, me.copy(pin = true), null) }
+        val done = async { viewer.waitToBePaired(pcPin) { null } }
+        assertEquals(Host.Waiting(pc.id, "Desk PC", "pc", hasPin = true), waiting())
+        val wrong = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { why { host.pair(pc.id, Message.Pair.Method.Pin, "9077") } }
+        assertEquals(PairingFailed.Why.Wrong to 4, wrong)
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.pair(pc.id, Message.Pair.Method.Pin, "9076") }
+        withTimeout(3000) { done.await() }
+        assertEquals(true, connect().host.paired)
+        withTimeout(3000) { while (host.waiting.value.isNotEmpty()) kotlinx.coroutines.delay(5) }
+    }
+
+    @Test
+    fun `a scanned code pairs with the device that shows it`() = runBlocking {
+        val code = PairingCode.create()
+        val done = async { connect(key = null).waitToBePaired(null) { code } }
+        waiting()
+        val scanned = PairingCode.read(PairingCode.text(code))!!
+        val other = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { why { host.pair(pc.id, Message.Pair.Method.Code, PairingCode.create()) } }
+        assertEquals(PairingFailed.Why.Wrong, other.first)
+        val before = System.nanoTime()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { host.pair(pc.id, Message.Pair.Method.Code, scanned) }
+        withTimeout(3000) { done.await() }
+        println("paired by code in ${(System.nanoTime() - before) / 1_000_000} ms")
+        assertEquals(true, connect().host.paired)
+    }
+
+    /** Someone in between waits at the phone as the computer, and lets the computer wait at itself as the phone. */
+    @Test
+    fun `a code can't be passed on by someone in between`() = runBlocking {
+        val middle = Identity.create()
+        val trap = Host(middle, 0, GuestBook(File(folder, "trap.json")), stage) { }.also { it.start() }
+        try {
+            val code = PairingCode.create()
+            val computer = async(kotlinx.coroutines.Dispatchers.IO) { runCatching { Viewer.connect(listOf(Address("127.0.0.1", trap.boundPort)), pc, me, null).waitToBePaired(null) { code } } }
+            val toPhone = connect(middle, key = null)
+            toPhone.send(Message.Pair(Message.Pair.Step.Wait))
+            waiting()
+            val scan = async(kotlinx.coroutines.Dispatchers.IO) { runCatching { host.pair(middle.id, Message.Pair.Method.Code, code) } }
+            val prove = toPhone.next<Message.Pair>()
+            // Its own guess is all that it can try at the computer: what the phone said is bound to the one in between.
+            withTimeout(3000) { while (trap.waiting.value.isEmpty()) kotlinx.coroutines.delay(5) }
+            val shared = SecretPairing(pc.id, middle.id, { toPhone.send(it) }) { toPhone.next() }
+            assertEquals(Message.Pair.Step.Prove, prove.step)
+            // The computer's own side, which knows the code, answers for the one in between.
+            assertEquals(false, shared.hold(prove, null, code) { })
+            assertEquals(PairingFailed.Why.Wrong, (scan.await().exceptionOrNull() as PairingFailed).why)
+            assertEquals(emptyList(), guests.guests.value)
+            trap.close()
+            assertTrue(computer.await().isFailure)
+        } finally {
+            trap.close()
+        }
+    }
+
+    @Test
+    fun `a PIN has four to twelve digits, and the obvious ones are known`() {
+        for (good in listOf("4821", "123456789012")) assertTrue(PinBook.isPin(good), good)
+        for (bad in listOf("", "123", "12a4", "1234567890123", "١٢٣٤")) assertTrue(!PinBook.isPin(bad), bad)
+        for (obvious in listOf("1234", "4321", "0000", "777777")) assertTrue(PinBook.isObvious(obvious), obvious)
+        for (fine in listOf("4821", "1235", "1122")) assertTrue(!PinBook.isObvious(fine), fine)
+        assertNull(PairingCode.read("https://example.com"))
+        assertNull(PairingCode.read("CIDERPANE:abc"))
     }
 
     @Test

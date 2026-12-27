@@ -23,15 +23,29 @@ sealed interface Message {
         val addresses: List<Address> = emptyList(),
         /** From the sharing device: whether it knows the viewer. If not, the viewer can only ask to pair. */
         val paired: Boolean? = null,
+        /** Whether this device can be paired with by its PIN now. */
+        val pin: Boolean = false,
     ) : Message
 
     @Serializable
-    data class Pair(val step: Step, val number: String? = null) : Message {
+    data class Pair(
+        val step: Step,
+        val number: String? = null,
+        val method: Method? = null,
+        /** With [Step.Wrong]: how many more tries there are. */
+        val left: Int? = null,
+    ) : Message {
         @Serializable
         enum class Step {
             @SerialName("ask") Ask, @SerialName("number") Number, @SerialName("reveal") Reveal,
             @SerialName("allowed") Allowed, @SerialName("declined") Declined, @SerialName("closed") Closed, @SerialName("busy") Busy,
+            @SerialName("wait") Wait, @SerialName("prove") Prove, @SerialName("answer") Answer, @SerialName("confirm") Confirm,
+            @SerialName("wrong") Wrong, @SerialName("locked") Locked,
         }
+
+        /** What one side proves to know: the PIN set on the other device, or the code that it shows. */
+        @Serializable
+        enum class Method { @SerialName("pin") Pin, @SerialName("code") Code }
     }
 
     @Serializable

@@ -316,6 +316,7 @@ class PhonePairing(
                         PairingFailed.Why.Busy -> "The phone is already pairing with a device. Try again in a moment."
                         PairingFailed.Why.Declined -> "The phone declined."
                         PairingFailed.Why.Tampered -> "Something between this computer and the phone changed the pairing. Try again on a network you trust."
+                        PairingFailed.Why.Wrong, PairingFailed.Why.Locked -> "That isn't the phone's PIN."
                     },
                 )
             } catch (failure: Exception) {

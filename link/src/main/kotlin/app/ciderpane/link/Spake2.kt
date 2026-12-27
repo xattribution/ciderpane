@@ -1,4 +1,4 @@
-package app.ciderpane.android.adb
+package app.ciderpane.link
 
 import java.math.BigInteger
 import java.security.MessageDigest

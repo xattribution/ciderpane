@@ -1,4 +1,4 @@
-package app.ciderpane.android.adb
+package app.ciderpane.link
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

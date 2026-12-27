@@ -24,7 +24,7 @@ import kotlin.concurrent.withLock
 class WrongDevice : IOException("another device answered")
 
 /** An encrypted connection where both sides have proved which key they hold. Reading blocks; sending doesn't. */
-class Connection private constructor(private val plain: Socket, private val secure: SSLSocket) : Closeable {
+class Connection private constructor(private val plain: Socket, private val secure: SSLSocket, /** Where the other end is. */ val address: Address) : Closeable {
     /** Who is at the other end. */
     val peer: String = secure.session.peerCertificates.first().publicKey.id
     private val input = DataInputStream(secure.inputStream.buffered(64 shl 10))
@@ -246,7 +246,7 @@ class Connection private constructor(private val plain: Socket, private val secu
             try {
                 secure.startHandshake()
                 // A server hears of a refused certificate only when it reads.
-                return Connection(plain, secure).also { if (expected != null && it.peer != expected) throw WrongDevice() }
+                return Connection(plain, secure, address).also { if (expected != null && it.peer != expected) throw WrongDevice() }
             } catch (failure: IOException) {
                 throw if (trust.refused) WrongDevice() else failure
             }

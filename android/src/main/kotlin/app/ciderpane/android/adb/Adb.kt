@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.net.ssl.SSLSockets
 import android.util.Base64
 import app.ciderpane.link.Identity
+import app.ciderpane.link.Spake2
 import app.ciderpane.link.selfSigned
 import java.io.DataInputStream
 import java.io.IOException

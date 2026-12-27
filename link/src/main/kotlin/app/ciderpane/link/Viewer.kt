@@ -67,16 +67,41 @@ class Viewer private constructor(private val connection: Connection, private val
                 Message.Pair.Step.Declined -> throw PairingFailed(PairingFailed.Why.Declined)
                 Message.Pair.Step.Closed -> throw PairingFailed(PairingFailed.Why.NotOpen)
                 Message.Pair.Step.Busy -> throw PairingFailed(PairingFailed.Why.Busy)
-                Message.Pair.Step.Ask, Message.Pair.Step.Reveal -> throw PairingFailed(PairingFailed.Why.Tampered)
+                else -> throw PairingFailed(PairingFailed.Why.Tampered)
             }
         }
         hostKey
+    }
+
+    private fun answer(): Message.Pair {
+        while (true) (receive() as? Message.Pair)?.let { return it }
+    }
+
+    /** Pairs with the [pin] that is set on the other device. Throws [PairingFailed]; after a wrong one, it may be tried again. */
+    suspend fun pair(pin: String): Unit = blocking(this) {
+        connection.setPatience(PAIRING_MS)
+        SecretPairing(own, hostKey, connection::send, ::answer).prove(Message.Pair.Method.Pin, pin)
+    }
+
+    /** Waits until someone at the other device pairs with this one, by scanning the [code] or typing the PIN. */
+    suspend fun waitToBePaired(pin: PinBook?, code: () -> String?): Unit = blocking(this) {
+        connection.setPatience(WAITING_MS)
+        connection.send(Message.Pair(Message.Pair.Step.Wait))
+        while (true) {
+            val first = answer()
+            if (first.step == Message.Pair.Step.Busy) throw PairingFailed(PairingFailed.Why.Busy)
+            if (first.step != Message.Pair.Step.Prove) throw PairingFailed(PairingFailed.Why.Tampered)
+            if (!SecretPairing(own, hostKey, connection::send, ::answer).hold(first, pin, code()) {}) continue
+            // The other device has saved this one.
+            if (answer().step == Message.Pair.Step.Allowed) break
+        }
     }
 
     override fun close() = connection.end(Message.Close)
 
     companion object {
         private const val PAIRING_MS = 120_000
+        private const val WAITING_MS = 70_000
 
         /** Connects to the first of [addresses] where the device with this [key] answers. Without a [key], any device does. */
         suspend fun connect(addresses: List<Address>, identity: Identity, me: Message.Hello, key: String?): Viewer = firstToAnswer(
