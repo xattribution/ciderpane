@@ -1,5 +1,6 @@
 package app.ciderpane.desktop.windows
 
+import com.sun.jna.Memory
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -39,6 +40,29 @@ class WindowsPartsTest {
             "b":{"HostName":"laptop","OS":"macOS","Online":false,"TailscaleIPs":["100.64.0.2"]},
             "c":{"HostName":"server","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.3"]}}}"""
         assertEquals(listOf(FoundDevice("studio", "100.64.0.1")), DeviceFinder.parseTailscale(text))
+    }
+
+    /** Laid out as Windows did for real devices: the address as it is on the network, the port as a number. */
+    @Test
+    fun `where a phone is comes out of what Windows says`() {
+        fun text(value: String) = Memory(value.length * 2L + 2).apply { setWideString(0, value) }
+        fun list(vararg values: Memory) = Memory(values.size * 8L).apply { values.forEachIndexed { at, value -> setPointer(at * 8L, value) } }
+        val address = Memory(4).apply { write(0, byteArrayOf(192.toByte(), 168.toByte(), 1, 23), 0, 4) }
+        val names = listOf(text("id"), text("name"))
+        val values = listOf(text("abcd"), text("Fold"))
+        val (nameList, valueList) = list(*names.toTypedArray()) to list(*values.toTypedArray())
+        val instance = Memory(72).apply {
+            clear()
+            setPointer(16, address)
+            setShort(32, 47665.toShort())
+            setInt(40, 2)
+            setPointer(48, nameList)
+            setPointer(56, valueList)
+        }
+        val service = DeviceFinder.readService(instance)
+        assertEquals("192.168.1.23", service.address)
+        assertEquals(47665, service.port)
+        assertEquals(mapOf("id" to "abcd", "name" to "Fold"), service.properties)
     }
 
     @Test

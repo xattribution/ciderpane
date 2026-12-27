@@ -31,6 +31,9 @@ import org.junit.Test
 class RealPhoneTest {
     private val adb = System.getenv("CIDERPANE_ADB")
     private val serial = System.getenv("CIDERPANE_PHONE")
+
+    /** A release build has nothing for tests in it, so it can only be paired and used as a person would. */
+    private val isRelease = System.getenv("CIDERPANE_RELEASE") != null
     private val folder = createTempDirectory().toFile()
     private val output = File(System.getenv("CIDERPANE_SHOTS") ?: "build/shots").apply { mkdirs() }
     private val identity by lazy { Identity.create() }
@@ -64,6 +67,7 @@ class RealPhoneTest {
         assumeTrue(adb != null && serial != null)
         run("forward", "tcp:$PORT", "tcp:47665")
         shell("input keyevent WAKEUP; wm dismiss-keyguard; cmd statusbar collapse; am force-stop com.google.android.settings.intelligence; am start -S -a android.settings.SETTINGS >/dev/null")
+        if (isRelease) return
         share("--ez clear true --es viewer ${identity.id}")
         open()
     }
@@ -344,7 +348,7 @@ class RealPhoneTest {
     fun `is paired by the digits on both screens`() {
         session.close()
         share("--ez clear true")
-        shell("cmd device_state state 0; am start -n app.ciderpane/app.ciderpane.android.MainActivity")
+        shell("cmd device_state state 0; sleep 1; input keyevent WAKEUP; wm dismiss-keyguard; am start -n app.ciderpane/app.ciderpane.android.MainActivity")
         Thread.sleep(1500)
         if ("Can see and control it" !in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml")) press("Share this phone")
         Thread.sleep(1000)
@@ -370,9 +374,11 @@ class RealPhoneTest {
     }
 
     private fun shareOnPhone() {
-        session.close()
-        share("--ez clear true")
-        shell("cmd device_state state 0; am start -n app.ciderpane/app.ciderpane.android.MainActivity")
+        if (!isRelease) {
+            session.close()
+            share("--ez clear true")
+        }
+        shell("cmd device_state state 0; sleep 1; input keyevent WAKEUP; wm dismiss-keyguard; am start -n app.ciderpane/app.ciderpane.android.MainActivity")
         Thread.sleep(1500)
         if ("Can see and control it" !in shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml")) press("Share this phone")
         Thread.sleep(700)

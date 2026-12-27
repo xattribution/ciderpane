@@ -173,7 +173,7 @@ object DeviceFinder {
     private val pending: MutableSet<Any> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** A DNS_SERVICE_INSTANCE: name, host, IPv4, IPv6, port, priority, weight, then the count, names and values of its properties. */
-    private fun readService(instance: Pointer): Service {
+    internal fun readService(instance: Pointer): Service {
         val bytes = instance.getPointer(16)?.getByteArray(0, 4)
         val count = instance.getInt(40)
         val names = if (count == 0) null else instance.getPointer(48)
@@ -182,8 +182,7 @@ object DeviceFinder {
             val name = names?.getPointer(at * 8L)?.getWideString(0) ?: return@mapNotNull null
             name to (values?.getPointer(at * 8L)?.getWideString(0) ?: "")
         }.toMap()
-        // The address comes with its last byte first.
-        return Service(bytes?.reversed()?.joinToString(".") { "${it.toInt() and 0xFF}" }, instance.getShort(32).toInt() and 0xFFFF, properties)
+        return Service(bytes?.joinToString(".") { "${it.toInt() and 0xFF}" }, instance.getShort(32).toInt() and 0xFFFF, properties)
     }
 
     private suspend fun nearby(): List<FoundDevice> = coroutineScope {
