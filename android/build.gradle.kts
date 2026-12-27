@@ -48,7 +48,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        aidl = true
+        buildConfig = true
+    }
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
     sourceSets["main"].assets.directories += rootProject.file("licenses/common").path
     sourceSets["androidTest"].resources.directories += rootProject.file("desktop/src/test/resources").path

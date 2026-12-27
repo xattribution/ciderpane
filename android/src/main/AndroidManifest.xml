@@ -24,5 +24,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- The helper runs as Android's shell, which is no app, so this has to be open. It lets in nobody else. -->
+        <provider
+            android:name=".helper.HelperProvider"
+            android:authorities="${applicationId}.helper"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
     </application>
 </manifest>
