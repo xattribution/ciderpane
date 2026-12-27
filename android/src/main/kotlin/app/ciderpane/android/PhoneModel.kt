@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.edit
+import app.ciderpane.android.share.Sharing
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.LinkState
 import app.ciderpane.core.Device
@@ -20,6 +21,7 @@ import java.io.File
 
 class CiderpaneApp : Application() {
     val model by lazy { PhoneModel(this) }
+    val sharing by lazy { Sharing(this) }
 
     /** How to reach a Mac. Tests put a pretend one here. */
     var connector: Connector = Connector.direct
@@ -27,6 +29,7 @@ class CiderpaneApp : Application() {
 
 /** Lives as long as the app's process, so that nothing that happens to the screen ends a session. */
 class PhoneModel(private val app: CiderpaneApp) {
+    val sharing get() = app.sharing
     private val folder = File(app.filesDir, "macs")
     private val settings = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val clipboard = PhoneClipboard(app, ::log)

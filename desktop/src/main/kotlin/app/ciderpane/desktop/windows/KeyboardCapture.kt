@@ -21,13 +21,43 @@ private interface KeyState : Library {
 
 private val keyState by lazy { Native.load("user32", KeyState::class.java) }
 
+/** Which key of the other device each Windows key is. */
+interface KeyMap {
+    /** The key to press there, or null for none. [held] are those that are down there now. */
+    fun key(vk: Int, scan: Int, isExtended: Boolean, caps: Boolean, held: Collection<Int>): Int?
+
+    fun staysWithWindows(vk: Int): Boolean
+}
+
+/** The Mac is told what a key types, so Windows' own layout decides that. */
+class MacKeyMap(@Volatile var ctrlIsCommand: Boolean) : KeyMap {
+    override fun key(vk: Int, scan: Int, isExtended: Boolean, caps: Boolean, held: Collection<Int>) =
+        MacKeys.keysym(vk, isExtended, ctrlIsCommand) ?: character(vk, scan, caps, held)?.let(MacKeys::ofCharacter)
+
+    override fun staysWithWindows(vk: Int) = MacKeys.staysWithWindows(vk)
+
+    /** What the key types with the current keyboard layout, Shift and Caps Lock. */
+    private fun character(vk: Int, scan: Int, caps: Boolean, held: Collection<Int>): Char? {
+        val state = ByteArray(256)
+        if (held.any { it == MacKeys.SHIFT || it == 0xffe2 }) state[0x10] = 0x80.toByte()
+        // Caps Lock would turn Command+C into Command+Shift+C.
+        if (caps && held.none(MacKeys::isShortcutModifier)) state[0x14] = 1
+        val layout = User32.INSTANCE.GetKeyboardLayout(User32.INSTANCE.GetWindowThreadProcessId(User32.INSTANCE.GetForegroundWindow(), null))
+        val text = CharArray(8)
+        // The flag keeps this from disturbing accents typed in other programs.
+        val count = User32.INSTANCE.ToUnicodeEx(vk, scan, state, text, text.size, 4, layout)
+        return if (count == 0) null else text[0]
+    }
+}
+
 /**
- * Takes the whole keyboard while the Mac's picture has the focus, so that keys Windows would keep for
- * itself, such as the Windows key, reach the Mac too. Alt+Tab, Alt+F4 and the media keys stay with
+ * Takes the whole keyboard while the other device's picture has the focus, so that keys Windows would keep for
+ * itself, such as the Windows key, reach it too. Alt+Tab, Alt+F4 and the media keys stay with
  * Windows, so nobody is ever trapped in the window.
  */
 class KeyboardCapture(
-    private val send: (keysym: Int, down: Boolean) -> Unit,
+    private val keys: KeyMap,
+    private val send: (key: Int, down: Boolean) -> Unit,
     private val releaseAll: () -> Unit,
     /** Ctrl+Alt+Enter, the one shortcut of our own. */
     private val onFullScreen: () -> Unit,
@@ -35,10 +65,7 @@ class KeyboardCapture(
     /** Off in tests, which must not take the keyboard of whoever runs them. */
     installsHook: Boolean = true,
 ) : AutoCloseable {
-    @Volatile
-    var ctrlIsCommand = true
-
-    /** Whether keys go to the Mac. Turning it off lets go of every held key there. */
+    /** Whether keys go to the other device. Turning it off lets go of every held key there. */
     @Volatile
     var isCapturing = false
         set(value) {
@@ -56,7 +83,7 @@ class KeyboardCapture(
     // Windows drops a hook that answers slowly, so the work happens on another thread, in order.
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "keyboard").apply { isDaemon = true } }
 
-    /** The Mac key each held Windows key was pressed as, on [worker]. It is let go as the same one. */
+    /** The key each held Windows key was pressed as, on [worker]. It is let go as the same one. */
     private val pressed = HashMap<Int, Int>()
 
     // On the hook's thread.
@@ -95,7 +122,7 @@ class KeyboardCapture(
         // AltGr makes Windows invent a left Ctrl with this scan code.
         val isInventedCtrl = vk == 0xA2 && scan == 0x21D
         if ((vk == 0xA2 || vk == 0xA3) && !isInventedCtrl) ctrl = down
-        if (!isCapturing || isInventedCtrl || vk == UNASSIGNED || MacKeys.staysWithWindows(vk)) return false
+        if (!isCapturing || isInventedCtrl || vk == UNASSIGNED || keys.staysWithWindows(vk)) return false
         if (alt && (vk == VK_TAB || vk == VK_F4)) {
             worker.execute {
                 pressed.clear()
@@ -121,24 +148,11 @@ class KeyboardCapture(
             pressed.remove(vk)?.let { send(it, false) }
             return
         }
-        // Windows repeats a held key. The session repeats it on the Mac by itself.
+        // Windows repeats a held key. The other device, or its session, does that by itself.
         if (vk in pressed) return
-        val keysym = MacKeys.keysym(vk, isExtended, ctrlIsCommand) ?: character(vk, scan, caps)?.let(MacKeys::ofCharacter) ?: return
-        pressed[vk] = keysym
-        send(keysym, true)
-    }
-
-    /** What the key types with the current keyboard layout, Shift and Caps Lock. */
-    private fun character(vk: Int, scan: Int, caps: Boolean): Char? {
-        val state = ByteArray(256)
-        if (pressed.values.any { it == MacKeys.SHIFT || it == 0xffe2 }) state[0x10] = 0x80.toByte()
-        // Caps Lock would turn Command+C into Command+Shift+C.
-        if (caps && pressed.values.none(MacKeys::isShortcutModifier)) state[0x14] = 1
-        val layout = User32.INSTANCE.GetKeyboardLayout(User32.INSTANCE.GetWindowThreadProcessId(User32.INSTANCE.GetForegroundWindow(), null))
-        val text = CharArray(8)
-        // The flag keeps this from disturbing accents typed in other programs.
-        val count = User32.INSTANCE.ToUnicodeEx(vk, scan, state, text, text.size, 4, layout)
-        return if (count == 0) null else text[0]
+        val key = keys.key(vk, scan, isExtended, caps, pressed.values) ?: return
+        pressed[vk] = key
+        send(key, true)
     }
 
     override fun close() {

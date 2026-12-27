@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -26,7 +27,7 @@ private interface ClipboardCounter : Library {
 
 private val counter by lazy { Native.load("user32", ClipboardCounter::class.java) }
 
-/** Keeps the clipboard of Windows and the Mac the same: text and pictures, in both directions. */
+/** Keeps the clipboard of Windows and the other device the same, in both directions: text, and with a Mac pictures too. */
 class ClipboardBridge(
     private val clipboard: Clipboard = Toolkit.getDefaultToolkit().systemClipboard,
     /** A number that changes with every change of [clipboard]. */
@@ -39,25 +40,35 @@ class ClipboardBridge(
     private var shared: Clip? = null
 
     /** Runs until canceled, for as long as [session] is live. */
-    suspend fun run(session: HighPerformanceSession) = coroutineScope {
+    suspend fun run(session: HighPerformanceSession) = run({ toMac(session, it) }) { session.pasteboardChanges.collect { guarded { fromMac(session) } } }
+
+    /** The same with a device that knows only text. */
+    suspend fun runText(send: (String) -> Unit, copied: Flow<String>) = run({ clip -> clip.text?.let(send) }) {
+        copied.collect { text -> guarded { if (text.isNotEmpty()) take(Clip(text, null)) } }
+    }
+
+    private suspend fun run(send: suspend (Clip) -> Unit, receive: suspend () -> Unit) = coroutineScope {
         launch {
             var seen = 0
             while (true) {
                 val now = changes()
                 if (now != seen) {
                     seen = now
-                    guarded { toMac(session) }
+                    guarded {
+                        val clip = withContext(Dispatchers.IO) { read() }
+                        if (clip != null && clip != shared) {
+                            shared = clip
+                            send(clip)
+                        }
+                    }
                 }
                 delay(300)
             }
         }
-        launch { session.pasteboardChanges.collect { guarded { fromMac(session) } } }
+        launch { receive() }
     }
 
-    private suspend fun toMac(session: HighPerformanceSession) {
-        val clip = withContext(Dispatchers.IO) { read() } ?: return
-        if (clip == shared) return
-        shared = clip
+    private suspend fun toMac(session: HighPerformanceSession, clip: Clip) {
         val kinds = LinkedHashMap<String, ByteArray>()
         clip.text?.let { kinds[ClipboardItem.PLAIN_TEXT] = it.encodeToByteArray() }
         clip.png?.let { kinds[PNG] = it.toByteArray() }
@@ -66,10 +77,13 @@ class ClipboardBridge(
 
     private suspend fun fromMac(session: HighPerformanceSession) {
         val items = session.fetchPasteboard()
-        val clip = Clip(
+        take(Clip(
             text = items.firstNotNullOfOrNull { it.text }?.takeIf { it.isNotEmpty() },
             png = items.firstNotNullOfOrNull { it.representations[PNG] }?.asList(),
-        )
+        ))
+    }
+
+    private suspend fun take(clip: Clip) {
         if (clip == shared || (clip.text == null && clip.png == null)) return
         shared = clip
         withContext(Dispatchers.IO) { retrying { clipboard.setContents(Contents(clip.text, clip.png?.let { ImageIO.read(ByteArrayInputStream(it.toByteArray())) }), null) } }

@@ -50,6 +50,8 @@ sealed interface Message {
         val fps: Int = 60,
         val mbps: Int = 20,
         val sound: Boolean = true,
+        /** The viewer types on real keys, so the host needn't show its own. */
+        val keyboard: Boolean = false,
     ) : Message
 
     data object Close : Message
@@ -101,8 +103,6 @@ sealed interface Message {
             const val STOPPED = "stopped"
             const val REMOVED = "removed"
             const val CANNOT_SHARE = "cannot-share"
-            const val LOCKED = "locked"
-            const val UNLOCKED = "unlocked"
         }
     }
 

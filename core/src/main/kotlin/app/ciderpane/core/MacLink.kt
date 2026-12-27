@@ -66,9 +66,10 @@ sealed interface LinkState {
     data class Live(val width: Int, val height: Int) : LinkState
 
     /** The connection dropped and is being opened again. The last picture stays on screen. */
-    data class Reconnecting(val because: EndReason) : LinkState
+    data class Reconnecting(val because: EndReason?) : LinkState
 
-    data class Ended(val because: EndReason, val needsPassword: Boolean) : LinkState
+    /** [because] is what a Mac's session said, and null for a phone's. [words] are for the user. */
+    data class Ended(val because: EndReason?, val needsPassword: Boolean, val words: String = because?.message().orEmpty()) : LinkState
 }
 
 /**

@@ -75,6 +75,7 @@ import app.ciderpane.link.Address
 
 private sealed interface Page {
     data object Add : Page
+    data object Share : Page
 
     data class Edit(val mac: Device, val onlyPassword: Boolean) : Page
 }
@@ -89,12 +90,16 @@ fun MacsScreen(model: PhoneModel) {
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
             when (val shown = page ?: if (macs.isEmpty()) Page.Add else null) {
-                null -> MacList(macs, model, onAdd = { page = Page.Add }, onEdit = { page = Page.Edit(it, false) }) { mac ->
+                null -> MacList(macs, model, onAdd = { page = Page.Add }, onShare = { page = Page.Share }, onEdit = { page = Page.Edit(it, false) }) { mac ->
                     model.book.password(mac)?.let { open(mac, it) } ?: run { page = Page.Edit(mac, true) }
+                }
+                Page.Share -> {
+                    BackHandler { page = null }
+                    ShareScreen(model.sharing, onBack = { page = null })
                 }
                 else -> {
                     BackHandler(macs.isNotEmpty()) { page = null }
-                    MacForm(shown, model, onBack = { page = null }.takeIf { macs.isNotEmpty() }) { mac, password ->
+                    MacForm(shown, model, onBack = { page = null }.takeIf { macs.isNotEmpty() }, onShare = { page = Page.Share }) { mac, password ->
                         page = null
                         open(mac, password)
                     }
@@ -105,7 +110,7 @@ fun MacsScreen(model: PhoneModel) {
 }
 
 @Composable
-private fun MacList(macs: List<Device>, model: PhoneModel, onAdd: () -> Unit, onEdit: (Device) -> Unit, onOpen: (Device) -> Unit) {
+private fun MacList(macs: List<Device>, model: PhoneModel, onAdd: () -> Unit, onShare: () -> Unit, onEdit: (Device) -> Unit, onOpen: (Device) -> Unit) {
     LazyVerticalGrid(
         GridCells.Adaptive(320.dp), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
@@ -145,11 +150,12 @@ private fun MacList(macs: List<Device>, model: PhoneModel, onAdd: () -> Unit, on
                 }
             }
         }
+        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { ShareRow(model.sharing, onShare) }
     }
 }
 
 @Composable
-private fun MacForm(page: Page, model: PhoneModel, onBack: (() -> Unit)?, onConnect: (Device, String) -> Unit) {
+private fun MacForm(page: Page, model: PhoneModel, onBack: (() -> Unit)?, onShare: () -> Unit, onConnect: (Device, String) -> Unit) {
     val editing = (page as? Page.Edit)?.mac
     val savedPassword = remember(editing) { editing?.let(model.book::password) }
     var name by rememberSaveable { mutableStateOf(editing?.name.orEmpty()) }
@@ -213,6 +219,8 @@ private fun MacForm(page: Page, model: PhoneModel, onBack: (() -> Unit)?, onConn
                 Text("Remember password")
             }
             Button(::connect, Modifier.fillMaxWidth(), enabled = isComplete, contentPadding = PaddingValues(16.dp)) { Text("Connect", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+            // On the first start there is no list to find it in.
+            if (onBack == null) ShareRow(model.sharing, onShare)
         }
     }
 }

@@ -53,7 +53,7 @@ SHA-256("ciderpane digits 1" + a + b + x + y), first 8 bytes as a big-endian uns
 
 A person compares them. The host saves the viewer once they accept on the host. The viewer saves the host once it got `allowed` **and** the person has accepted on the viewer too. Without the second, someone in between could pose as the host. The connection then ends, and the viewer connects again.
 
-The host answers `closed` to `ask` unless its pairing page is open, and `busy` when someone else is asking or asked less than a second ago.
+A paired viewer may ask again, as one that has forgotten the host would. The host answers `closed` to `ask` unless its pairing page is open, and `busy` when someone else is asking or asked less than a second ago.
 
 ## Messages
 
@@ -64,7 +64,7 @@ The host answers `closed` to `ask` unless its pairing page is open, and `busy` w
 | 1 | hello | both | 64 Ki | JSON: `version`, `name`, `kind` (`phone`, `pc`, `mac`, `tablet`), `abilities`, `transports`, `addresses` (`host`, `port`), `paired` |
 | 2 | pair | both | 64 Ki | JSON: `step`, `number` |
 | 3 | displays | H | 64 Ki | JSON: `displays`, each with `id`, `name`, `width`, `height`, `density`, `virtual` |
-| 4 | open | V | 64 Ki | JSON: `display`, `size` (longest side in pixels, 0 for all), `codecs` (best first), `fps`, `mbps`, `sound` |
+| 4 | open | V | 64 Ki | JSON: `display`, `size` (longest side in pixels, 0 for all), `codecs` (best first), `fps`, `mbps`, `sound`, `keyboard` (the viewer has real keys, so the host needn't show its own) |
 | 5 | close | V | 0 | Stop showing |
 | 6 | stream | H | 64 Ki | JSON: `number`, `codec` (`h265`), `width`, `height` |
 | 7 | picture | H | 16 Mi | u32 stream, u32 sequence, u64 capture time in µs, u8 flags (1 = keyframe), then Annex B |
@@ -96,7 +96,7 @@ The host answers `closed` to `ask` unless its pairing page is open, and `busy` w
 
 **Clipboard.** Sent when it changes. Never send back what just came from the other side.
 
-**Notices.** `taken-over` (`detail`: by whom), `stopped`, `removed`, `cannot-share` (`detail`: why) end the connection. `locked` and `unlocked` don't.
+**Notices.** `taken-over` (`detail`: by whom), `stopped`, `removed`, `cannot-share` (`detail`: why) end the connection. A viewer shows others as they are, and goes on.
 
 **Ping.** The host sends one every 2 seconds and the viewer answers. After 10 seconds without a word, either side gives up.
 

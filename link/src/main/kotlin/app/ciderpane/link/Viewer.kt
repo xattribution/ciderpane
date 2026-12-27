@@ -26,6 +26,13 @@ class Viewer private constructor(private val connection: Connection, private val
         }
     }
 
+    /** Hands every message to [handle] until the connection is lost, which throws. Cancelling closes it. */
+    suspend fun receiveEach(handle: (Message) -> Unit): Nothing =
+        blocking<Nothing>(this) {
+            while (true) handle(receive())
+            @Suppress("UNREACHABLE_CODE") error("never")
+        }
+
     /**
      * Asks to be let in. [show] gets the digits, which the person compares with those on the other device and accepts there.
      * Returns the other device's key, to keep only once the person has said here too that the digits are the same.

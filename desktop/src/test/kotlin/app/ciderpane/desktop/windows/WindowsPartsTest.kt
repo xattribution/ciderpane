@@ -38,20 +38,20 @@ class WindowsPartsTest {
         val text = """{"Peer":{"a":{"HostName":"studio","OS":"macOS","Online":true,"TailscaleIPs":["100.64.0.1","fd7a::1"]},
             "b":{"HostName":"laptop","OS":"macOS","Online":false,"TailscaleIPs":["100.64.0.2"]},
             "c":{"HostName":"server","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.3"]}}}"""
-        assertEquals(listOf(FoundMac("studio", "100.64.0.1")), MacFinder.parseTailscale(text))
+        assertEquals(listOf(FoundDevice("studio", "100.64.0.1")), DeviceFinder.parseTailscale(text))
     }
 
     @Test
     fun `a Mac found both ways is shown once`() {
-        val tailscale = listOf(FoundMac("mac-mini", "100.64.0.1", "192.168.1.9"), FoundMac("laptop", "100.64.0.2"))
-        val nearby = listOf(FoundMac("Ada's Mac mini", "Adas-Mac-mini.local", "192.168.1.9"), FoundMac("Studio", "Studio.local", "192.168.1.8"))
-        assertEquals(listOf("Ada's Mac mini" to listOf("Adas-Mac-mini.local", "100.64.0.1"), "laptop" to listOf("100.64.0.2"), "Studio" to listOf("Studio.local")), MacFinder.merge(tailscale, nearby).map { it.name to it.hosts })
+        val tailscale = listOf(FoundDevice("mac-mini", "100.64.0.1", "192.168.1.9"), FoundDevice("laptop", "100.64.0.2"))
+        val nearby = listOf(FoundDevice("Ada's Mac mini", "Adas-Mac-mini.local", "192.168.1.9"), FoundDevice("Studio", "Studio.local", "192.168.1.8"))
+        assertEquals(listOf("Ada's Mac mini" to listOf("Adas-Mac-mini.local", "100.64.0.1"), "laptop" to listOf("100.64.0.2"), "Studio" to listOf("Studio.local")), DeviceFinder.merge(tailscale, nearby).map { it.name to it.hosts })
     }
 
     @Test
     fun `keys go to the Mac as the keys they were pressed as, and Alt+Tab stays with Windows`() {
         val sent = java.util.concurrent.LinkedBlockingQueue<String>()
-        val keyboard = KeyboardCapture({ keysym, down -> sent += "${if (down) "+" else "-"}${keysym.toString(16)}" }, { sent += "release all" }, { sent += "full screen" }, installsHook = false)
+        val keyboard = KeyboardCapture(MacKeyMap(ctrlIsCommand = true), { keysym, down -> sent += "${if (down) "+" else "-"}${keysym.toString(16)}" }, { sent += "release all" }, { sent += "full screen" }, installsHook = false)
         fun next() = sent.poll(2, java.util.concurrent.TimeUnit.SECONDS)
         assertFalse(keyboard.handle(0x43, 0x2E, false, true), "nothing is taken before the picture has the focus")
         keyboard.isCapturing = true
@@ -81,6 +81,6 @@ class WindowsPartsTest {
 
     @Test
     fun `looking for Macs ends by itself`() = runBlocking {
-        println("found ${MacFinder.find().size} Mac(s)")
+        println("found ${DeviceFinder.find(app.ciderpane.core.Kind.Mac).size} Mac(s)")
     }
 }

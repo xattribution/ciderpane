@@ -41,7 +41,8 @@ object Helper {
 
     /** The shell command that starts a helper and leaves it running. */
     fun command(apk: String, app: String, uid: Int) =
-        "CLASSPATH='$apk' setsid app_process /system/bin --nice-name=ciderpane_helper ${Helper::class.java.name} $app $uid </dev/null >/dev/null 2>&1 &"
+        // Ending the shell hangs up on everything that hasn't left its session by then.
+        "trap '' HUP; CLASSPATH='$apk' setsid app_process /system/bin --nice-name=ciderpane_helper ${Helper::class.java.name} $app $uid </dev/null >/dev/null 2>&1 &"
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -106,7 +107,13 @@ object Helper {
 
         override fun open(options: Array<String>): Array<ParcelFileDescriptor> {
             checkCaller()
+            servers.forEach { it.destroy() }
             return start(options)
+        }
+
+        override fun end() {
+            checkCaller()
+            servers.forEach { it.destroy() }
         }
 
         override fun renew() {
@@ -137,8 +144,9 @@ object Helper {
             .redirectErrorStream(true).apply { environment()["CLASSPATH"] = jar.path }.start()
         servers += server
         thread(name = "scrcpy") {
-            server.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach {
+            // Ending the server closes this under the reader.
+            runCatching {
+                server.inputStream.bufferedReader().forEachLine {
                     Log.i(TAG, it)
                     if (said.length < 4000) said.append(it).append('\n')
                 }

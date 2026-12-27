@@ -36,7 +36,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.dp
 import app.ciderpane.core.Icon
-import app.ciderpane.desktop.MacSession
+import app.ciderpane.desktop.Session
 import app.ciderpane.desktop.Settings
 import java.awt.Cursor
 import kotlin.math.roundToInt
@@ -66,7 +66,7 @@ class FullScreenBarState(private val settings: Settings) {
  * was when the pointer rests on the top edge there. Its name moves it along the edge; its pin keeps it.
  */
 @Composable
-fun FullScreenBar(session: MacSession, settings: Settings, bar: FullScreenBarState, isNeeded: Boolean, onFullScreen: () -> Unit, onMinimize: () -> Unit, onLeave: () -> Unit) {
+fun FullScreenBar(session: Session, settings: Settings, bar: FullScreenBarState, isNeeded: Boolean, onFullScreen: () -> Unit, onMinimize: () -> Unit, onLeave: () -> Unit) {
     val colors = LocalColors.current
     val source = remember { MutableInteractionSource() }
     val isHovered by source.collectIsHoveredAsState()
@@ -127,7 +127,7 @@ fun FullScreenBar(session: MacSession, settings: Settings, bar: FullScreenBarSta
                     )
                     .padding(horizontal = 10.dp),
                 contentAlignment = Alignment.Center,
-            ) { Text(session.mac.name, Type.small, maxLines = 1, modifier = Modifier.widthIn(max = 220.dp)) }
+            ) { Text(session.device.name, Type.small, maxLines = 1, modifier = Modifier.widthIn(max = 220.dp)) }
             Choices(session, settings)
             IconButton(Icon.Minimize, "Minimize", onMinimize)
             IconButton(Icon.Window, "Leave full screen (Ctrl+Alt+Enter)", onFullScreen)

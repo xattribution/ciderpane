@@ -215,7 +215,10 @@ class Host(
             name = hello.name.filterNot(Char::isISOControl).trim().take(60).ifEmpty { "A device" }
             val isKnown = connection.peer in guests
             connection.send(stage.hello().let { if (isKnown) it.copy(paired = true) else it.copy(paired = false, addresses = emptyList()) })
-            if (!isKnown && !pair()) return
+            if (!isKnown) {
+                connection.setPatience(PAIRING_MS)
+                return pair(connection.receive())
+            }
             connection.setPatience(SILENCE_MS)
             visits += this
             if (connection.peer !in guests) return
@@ -232,6 +235,11 @@ class Host(
             when (message) {
                 is Message.Open -> show(message)
                 Message.Close -> stopShowing()
+                // It is known here, but the other side has forgotten this device.
+                is Message.Pair -> {
+                    pair(message)
+                    throw BadMessage("paired again")
+                }
                 Message.Keyframe -> screen?.keyframe()
                 is Message.Touch -> if (message.stream == stream) screen?.touch(message)
                 is Message.Scroll -> if (message.stream == stream) screen?.scroll(message)
@@ -271,33 +279,34 @@ class Host(
             }
         }
 
-        private fun pair(): Boolean {
+        /** Afterwards the viewer connects again, as one that is known. */
+        private fun pair(first: Message) {
             connection.setPatience(PAIRING_MS)
-            val ask = receivePair(Message.Pair.Step.Ask)
+            val ask = numberIn(first, Message.Pair.Step.Ask)
             fun answer(step: Message.Pair.Step) = connection.send(Message.Pair(step))
             if (!takesRequests) {
                 answer(Message.Pair.Step.Closed)
-                return false
+                return
             }
             val now = System.nanoTime()
             val before = lastAsked.getAndSet(now)
             if (before != Long.MIN_VALUE && now - before < BETWEEN_REQUESTS_NS || _request.value != null) {
                 answer(Message.Pair.Step.Busy)
-                return false
+                return
             }
             val mine = Pairing.number()
             connection.send(Message.Pair(Message.Pair.Step.Number, mine.toHex()))
-            val theirs = receivePair(Message.Pair.Step.Reveal)
+            val theirs = numberIn(connection.receive(), Message.Pair.Step.Reveal)
             if (theirs.size != 32 || !Pairing.commitment(theirs).contentEquals(ask)) {
                 log("$name changed its number while pairing")
                 answer(Message.Pair.Step.Declined)
-                return false
+                return
             }
             val answers = ArrayBlockingQueue<Boolean>(1)
             val request = Request(name, Pairing.digits(viewer = connection.peer, host = identity.id, viewerNumber = theirs, hostNumber = mine), answers)
             if (!_request.compareAndSet(null, request)) {
                 answer(Message.Pair.Step.Busy)
-                return false
+                return
             }
             // Someone who gives up on the other side takes the question away here.
             thread(name = "link pairing", isDaemon = true) {
@@ -310,13 +319,10 @@ class Host(
             }
             if (isAllowed) guests.add(Guest(connection.peer, name))
             answer(if (isAllowed) Message.Pair.Step.Allowed else Message.Pair.Step.Declined)
-            // The viewer connects again as one that is known.
-            return false
         }
 
-        private fun receivePair(step: Message.Pair.Step): ByteArray {
-            val message = connection.receive() as? Message.Pair
-            if (message?.step != step) throw BadMessage("expected $step")
+        private fun numberIn(message: Message, step: Message.Pair.Step): ByteArray {
+            if (message !is Message.Pair || message.step != step) throw BadMessage("expected $step")
             return runCatching { message.number!!.fromHex() }.getOrElse { throw BadMessage("$step without its number") }
         }
 

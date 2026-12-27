@@ -22,13 +22,14 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.Device
+import app.ciderpane.core.Kind
 import app.ciderpane.core.fitDisplay
 import app.ciderpane.desktop.ui.LocalColors
-import app.ciderpane.desktop.ui.MacsScreen
+import app.ciderpane.desktop.ui.DevicesScreen
 import app.ciderpane.desktop.ui.CiderpaneTheme
 import app.ciderpane.desktop.ui.SessionScreen
-import app.ciderpane.desktop.windows.FoundMac
-import app.ciderpane.desktop.windows.MacFinder
+import app.ciderpane.desktop.windows.FoundDevice
+import app.ciderpane.desktop.windows.DeviceFinder
 import app.ciderpane.desktop.windows.WindowsSecrets
 import app.ciderpane.desktop.windows.paintTitleBar
 import java.awt.Dimension
@@ -41,7 +42,7 @@ const val APP_NAME = "Ciderpane"
 
 fun main() = runApp(AppModel(File(System.getenv("APPDATA") ?: System.getProperty("user.home"), APP_NAME), WindowsSecrets))
 
-fun runApp(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find, isDark: Boolean? = null) = application {
+fun runApp(model: AppModel, find: suspend (Kind) -> List<FoundDevice> = DeviceFinder::find, isDark: Boolean? = null) = application {
     val window = rememberWindowState(size = DpSize(1280.dp, 860.dp))
     val scope = rememberCoroutineScope()
     val icon = remember { BitmapPainter(Image.makeFromEncoded(AppModel::class.java.getResourceAsStream("/icon.png")!!.readBytes()).toComposeImageBitmap()) }
@@ -61,6 +62,8 @@ fun runApp(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find
         }
     }
 
+    PhoneShape(session as? PhoneSession, window)
+
     Window(
         onCloseRequest = {
             scope.launch {
@@ -70,14 +73,14 @@ fun runApp(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find
             }
         },
         state = window,
-        title = session?.mac?.name ?: APP_NAME,
+        title = session?.device?.name ?: APP_NAME,
         icon = icon,
     ) {
         val dark = isDark ?: isSystemInDarkTheme()
         CiderpaneTheme(dark) {
             val page = LocalColors.current.page
             LaunchedEffect(page) {
-                this@Window.window.minimumSize = Dimension(480, 360)
+                this@Window.window.minimumSize = Dimension(320, 320)
                 paintTitleBar(this@Window.window.windowHandle, page.toArgb(), dark)
             }
             val density = LocalDensity.current.density
@@ -93,7 +96,7 @@ fun runApp(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find
 
             Box(Modifier.fillMaxSize()) {
                 if (session == null) {
-                    MacsScreen(model, find, ::open)
+                    DevicesScreen(model, find, onOpenPhone = model::open, onConnect = ::open)
                 } else {
                     SessionScreen(
                         session, model.settings,

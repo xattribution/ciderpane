@@ -89,7 +89,6 @@ import app.ciderpane.core.Icon
 import app.ciderpane.core.LinkState
 import app.ciderpane.core.Viewport
 import app.ciderpane.core.fitDisplay
-import app.ciderpane.core.message
 import dev.sebastiano.geppetto.ard.core.CursorImage
 import dev.sebastiano.geppetto.ard.core.CursorState
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButton
@@ -374,7 +373,7 @@ private fun Status(model: PhoneModel, session: PhoneSession, state: LinkState) {
         is LinkState.Ended -> {
             var password by remember { mutableStateOf("") }
             Panel(
-                state.because.message(),
+                state.words,
                 field = if (!state.needsPassword) null else ({ Field("Password", password, { password = it }, KeyboardType.Password) { if (password.isNotEmpty()) model.retry(password) } }),
             ) {
                 TextButton(model::leave) { Text("Close", color = MaterialTheme.colorScheme.onSurface) }

@@ -54,8 +54,8 @@ import app.ciderpane.core.Kind
 import app.ciderpane.link.Address
 import app.ciderpane.core.Icon
 import app.ciderpane.desktop.AppModel
-import app.ciderpane.desktop.windows.FoundMac
-import app.ciderpane.desktop.windows.MacFinder
+import app.ciderpane.desktop.windows.FoundDevice
+import app.ciderpane.desktop.windows.DeviceFinder
 
 private sealed interface Form {
     data object Add : Form
@@ -65,13 +65,20 @@ private sealed interface Form {
     data class Password(val mac: Device) : Form
 }
 
-/** Every saved Mac as the screen it last showed. With none saved, the form to add one. */
+/** Every saved device as the screen it last showed. With none saved, the form to add one. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun MacsScreen(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::find, onConnect: (Device, String) -> Unit) {
+fun DevicesScreen(
+    model: AppModel,
+    find: suspend (Kind) -> List<FoundDevice> = DeviceFinder::find,
+    adds: Kind = Kind.Mac,
+    onOpenPhone: (Device) -> Unit = {},
+    onConnect: (Device, String) -> Unit,
+) {
     val colors = LocalColors.current
     val macs by model.book.devices.collectAsState()
     var form by remember { mutableStateOf<Form?>(null) }
+    var kind by remember { mutableStateOf(adds) }
 
     Box(Modifier.fillMaxSize().background(colors.page).onPreviewKeyEvent { event ->
         (event.key == Key.Escape && event.type == KeyEventType.KeyDown && form != null).also { if (it) form = null }
@@ -89,7 +96,7 @@ fun MacsScreen(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::
                     macs.forEach { mac ->
                         MacTile(
                             mac, model, Modifier.width(width),
-                            onOpen = { model.book.password(mac)?.let { onConnect(mac, it) } ?: run { form = Form.Password(mac) } },
+                            onOpen = { if (mac.kind == Kind.Phone) onOpenPhone(mac) else model.book.password(mac)?.let { onConnect(mac, it) } ?: run { form = Form.Password(mac) } },
                             onEdit = { form = Form.Edit(mac) },
                             onRemove = {
                                 model.book.remove(mac.id)
@@ -99,9 +106,11 @@ fun MacsScreen(model: AppModel, find: suspend () -> List<FoundMac> = MacFinder::
                     }
                 }
             }
-            IconButton(Icon.Plus, "Add a Mac", { form = Form.Add }, Modifier.align(Alignment.TopEnd).padding(8.dp))
+            IconButton(Icon.Plus, "Add a Mac or phone", { form = Form.Add }, Modifier.align(Alignment.TopEnd).padding(8.dp))
+        } else if (shown is Form.Add && kind == Kind.Phone) {
+            AddPhone(model, { find(Kind.Phone) }, canCancel = macs.isNotEmpty(), onCancel = { form = null }, onKind = { kind = it }, onOpenPhone)
         } else {
-            MacForm(shown, model, find, canCancel = macs.isNotEmpty(), onCancel = { form = null }, onConnect)
+            MacForm(shown, model, { find(Kind.Mac) }, canCancel = macs.isNotEmpty(), onCancel = { form = null }, onKind = { kind = it }, onConnect)
         }
     }
 }
@@ -122,9 +131,10 @@ private fun MacTile(mac: Device, model: AppModel, modifier: Modifier, onOpen: ()
             contentAlignment = Alignment.Center,
         ) {
             if (picture != null) {
-                Image(picture, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
+                if (mac.kind == Kind.Phone) Image(picture, null, Modifier.fillMaxSize().padding(vertical = 16.dp), contentScale = ContentScale.Fit)
+                else Image(picture, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.Crop)
             } else {
-                IconImage(Icon.Screen, colors.ink2, Modifier.size(56.dp))
+                IconImage(if (mac.kind == Kind.Phone) Icon.Phone else Icon.Screen, colors.ink2, Modifier.size(56.dp))
             }
         }
         Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -156,25 +166,28 @@ private fun MenuItem(label: String, color: androidx.compose.ui.graphics.Color = 
 private fun MacForm(
     form: Form,
     model: AppModel,
-    find: suspend () -> List<FoundMac>,
+    find: suspend () -> List<FoundDevice>,
     canCancel: Boolean,
     onCancel: () -> Unit,
+    onKind: (Kind) -> Unit,
     onConnect: (Device, String) -> Unit,
 ) {
     val colors = LocalColors.current
     val editing = (form as? Form.Edit)?.mac ?: (form as? Form.Password)?.mac
     val savedPassword = remember(editing) { editing?.let(model.book::password) }
     val onlyPassword = form is Form.Password
+    val isPhone = editing?.kind == Kind.Phone
+    val usualPort = (editing?.kind ?: Kind.Mac).usualPort
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }
-    val hosts = remember { (editing?.addresses?.map { it.text(Kind.Mac.usualPort) } ?: listOf("")).toMutableStateList() }
+    val hosts = remember { (editing?.addresses?.map { it.text(usualPort) } ?: listOf("")).toMutableStateList() }
     var username by remember { mutableStateOf(editing?.username.orEmpty()) }
     var password by remember { mutableStateOf(savedPassword.orEmpty()) }
     var remembers by remember { mutableStateOf(editing == null || savedPassword != null) }
-    val found by produceState<List<FoundMac>?>(null, form) { value = if (form is Form.Add) find() else emptyList() }
+    val found by produceState<List<FoundDevice>?>(null, form) { value = if (form is Form.Add) find() else emptyList() }
     val first = remember { FocusRequester() }
-    val isComplete = hosts.any(String::isNotBlank) && username.isNotBlank() && password.isNotEmpty()
+    val isComplete = hosts.any(String::isNotBlank) && (isPhone || username.isNotBlank() && password.isNotEmpty())
 
-    fun choose(mac: FoundMac) {
+    fun choose(mac: FoundDevice) {
         hosts.clear()
         hosts += mac.hosts
         name = mac.name
@@ -183,6 +196,10 @@ private fun MacForm(
     fun connect() {
         if (!isComplete) return
         val mac = (editing ?: Device(name = "", addresses = emptyList())).filledIn(name, hosts, username)
+        if (isPhone) {
+            model.book.save(mac, null)
+            return onCancel()
+        }
         model.book.save(mac, password.takeIf { remembers })
         onConnect(mac, password)
     }
@@ -192,7 +209,7 @@ private fun MacForm(
             Modifier.widthIn(max = 420.dp).fillMaxWidth().clip(RoundedCornerShape(Radius.region)).background(colors.surface).padding(28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Text(if (editing != null) editing.name else "Add a Mac", Type.title)
+            if (editing != null) Text(editing.name, Type.title) else KindChoice(Kind.Mac, onKind)
             if (form is Form.Add && !found.isNullOrEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     found!!.forEach { mac ->
@@ -201,16 +218,16 @@ private fun MacForm(
                 }
             }
             if (!onlyPassword) {
-                Addresses(hosts, first, onChange = { if (editing == null) name = "" }, onEnter = ::connect)
+                Addresses(hosts, usualPort, first, onChange = { if (editing == null) name = "" }, onEnter = ::connect)
                 if (editing != null) Field("Name", name, { name = it }, onEnter = ::connect)
-                Field("User name on the Mac", username, { username = it }, onEnter = ::connect)
+                if (!isPhone) Field("User name on the Mac", username, { username = it }, onEnter = ::connect)
             }
-            Field("Password", password, { password = it }, isPassword = true, focus = first.takeIf { onlyPassword }, onEnter = ::connect)
-            Checkbox("Remember password", remembers) { remembers = it }
+            if (!isPhone) Field("Password", password, { password = it }, isPassword = true, focus = first.takeIf { onlyPassword }, onEnter = ::connect)
+            if (!isPhone) Checkbox("Remember password", remembers) { remembers = it }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Spacer(Modifier.weight(1f))
                 if (canCancel) Button("Cancel", onCancel)
-                Button("Connect", ::connect, isPrimary = true, isEnabled = isComplete)
+                Button(if (isPhone) "Save" else "Connect", ::connect, isPrimary = true, isEnabled = isComplete)
             }
         }
     }
@@ -223,7 +240,7 @@ private fun MacForm(
 }
 
 @Composable
-private fun FoundRow(mac: FoundMac, isSelected: Boolean, onClick: () -> Unit) {
+internal fun FoundRow(mac: FoundDevice, isSelected: Boolean, onClick: () -> Unit) {
     val colors = LocalColors.current
     val source = remember { MutableInteractionSource() }
     val isHovered by source.collectIsHoveredAsState()
@@ -241,11 +258,11 @@ private fun FoundRow(mac: FoundMac, isSelected: Boolean, onClick: () -> Unit) {
 
 /** Every address of one device, each with how near it is. */
 @Composable
-private fun Addresses(hosts: SnapshotStateList<String>, first: FocusRequester, onChange: () -> Unit, onEnter: () -> Unit) {
+private fun Addresses(hosts: SnapshotStateList<String>, usualPort: Int, first: FocusRequester, onChange: () -> Unit, onEnter: () -> Unit) {
     val colors = LocalColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         hosts.forEachIndexed { index, host ->
-            val reach = Address.parse(host, Kind.Mac.usualPort)?.reach
+            val reach = Address.parse(host, usualPort)?.reach
             Field(
                 if (index == 0) "Address" else "Address ${index + 1}", host,
                 { hosts[index] = it; onChange() },

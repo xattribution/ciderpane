@@ -10,11 +10,11 @@ import androidx.compose.ui.unit.Density
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.LinkState
 import app.ciderpane.core.Device
-import app.ciderpane.desktop.ui.MacsScreen
+import app.ciderpane.desktop.ui.DevicesScreen
 import app.ciderpane.desktop.ui.CiderpaneTheme
 import app.ciderpane.desktop.ui.SessionScreen
 import app.ciderpane.desktop.windows.ClipboardBridge
-import app.ciderpane.desktop.windows.FoundMac
+import app.ciderpane.desktop.windows.FoundDevice
 import app.ciderpane.desktop.windows.WindowsSecrets
 import app.ciderpane.link.Address
 import java.awt.datatransfer.Clipboard
@@ -33,7 +33,7 @@ class ScreensTest {
     private val folder = kotlin.io.path.createTempDirectory("ciderpane").toFile()
     private val output = File(System.getProperty("screens")).apply { mkdirs() }
     private val closing = ArrayList<() -> Unit>()
-    private val found = listOf(FoundMac("Mac mini", listOf("Mac-mini.local", "100.64.0.12")), FoundMac("Studio", "Studio.local"))
+    private val found = listOf(FoundDevice("Mac mini", listOf("Mac-mini.local", "100.64.0.12")), FoundDevice("Studio", "Studio.local"))
 
     @AfterTest
     fun cleanUp() {
@@ -81,10 +81,10 @@ class ScreensTest {
     @Test
     fun `the first start asks for a Mac`() {
         for (dark in listOf(false, true)) {
-            Stage(1280, 860) { CiderpaneTheme(dark) { MacsScreen(model(), { found }) { _, _ -> } } }.apply { run() }.shoot("add-${if (dark) "dark" else "light"}")
+            Stage(1280, 860) { CiderpaneTheme(dark) { DevicesScreen(model(), { found }) { _, _ -> } } }.apply { run() }.shoot("add-${if (dark) "dark" else "light"}")
         }
-        Stage(480, 640) { CiderpaneTheme(false) { MacsScreen(model(), { found }) { _, _ -> } } }.apply { run() }.shoot("add-small")
-        Stage(1280, 860) { CiderpaneTheme(true) { MacsScreen(model(), { found.take(1) }) { _, _ -> } } }.apply { run() }.shoot("add-one")
+        Stage(480, 640) { CiderpaneTheme(false) { DevicesScreen(model(), { found }) { _, _ -> } } }.apply { run() }.shoot("add-small")
+        Stage(1280, 860) { CiderpaneTheme(true) { DevicesScreen(model(), { found.take(1) }) { _, _ -> } } }.apply { run() }.shoot("add-one")
     }
 
     @Test
@@ -103,10 +103,12 @@ class ScreensTest {
         stage.scene.sendPointerEvent(PointerEventType.Move, Offset(640f, 400f))
         stage.scene.sendPointerEvent(PointerEventType.Press, Offset(640f, 400f), button = PointerButton.Primary)
         stage.scene.sendPointerEvent(PointerEventType.Release, Offset(640f, 400f), button = PointerButton.Primary)
-        stage.run(800)
-        stage.shoot("live")
         // The bar is 40 high, and the picture below it is twice as sharp as the screen.
-        assertTrue(demo.received.any { "x=1280, y=720" in it.toString() }, demo.received.takeLast(5).toString())
+        fun isClicked() = demo.received.toList().any { "x=1280, y=720" in it.toString() }
+        stage.run(5000, ::isClicked)
+        stage.run(300)
+        stage.shoot("live")
+        assertTrue(isClicked(), demo.received.takeLast(5).toString())
 
         fullScreen(session, model)
 
@@ -117,13 +119,13 @@ class ScreensTest {
 
         model.leave()
         model.book.save(Device(name = "Studio with a rather long name in the office", addresses = listOf(Address("b", 5900)), username = "x"), null)
-        Stage(1280, 860) { CiderpaneTheme(false) { MacsScreen(model, { found }) { _, _ -> } } }.apply { run(200) }.shoot("list-two")
+        Stage(1280, 860) { CiderpaneTheme(false) { DevicesScreen(model, { found }) { _, _ -> } } }.apply { run(200) }.shoot("list-two")
         model.book.devices.value.drop(1).forEach { model.book.remove(it.id) }
-        Stage(1280, 860) { CiderpaneTheme(true) { MacsScreen(model, { found }) { _, _ -> } } }.apply { run(200) }.shoot("list-one")
+        Stage(1280, 860) { CiderpaneTheme(true) { DevicesScreen(model, { found }) { _, _ -> } } }.apply { run(200) }.shoot("list-one")
     }
 
     /** The bar in full screen: shown at first, then hidden, called back where it was, pinned, and moved. */
-    private fun fullScreen(session: MacSession, model: AppModel) {
+    private fun fullScreen(session: Session, model: AppModel) {
         val full = Stage(1280, 820) { CiderpaneTheme(true) { SessionScreen(session, model.settings, true, {}, {}, {}, {}) } }
         fun bar() = full.span(20, 0xFF272221.toInt())
         fun move(x: Int, y: Int) = full.scene.sendPointerEvent(PointerEventType.Move, Offset(x.toFloat(), y.toFloat()))

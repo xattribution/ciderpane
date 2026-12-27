@@ -22,12 +22,21 @@ import org.jetbrains.skiko.Library
 /** One plane of a decoded picture in native memory. */
 class Plane(val address: Long, val stride: Int)
 
+/** How a video's U and V make up red, green and blue. */
+enum class VideoColors(val redV: Float, val greenU: Float, val greenV: Float, val blueU: Float) {
+    /** What a Mac sends, and a phone at most sizes. */
+    Bt709(1.5748f, 0.187324f, 0.468124f, 1.8556f),
+
+    /** What Android may pick for small pictures. */
+    Bt601(1.402f, 0.344136f, 0.714136f, 1.772f),
+}
+
 /**
  * Holds the newest picture and draws it. The graphics card turns the video's colors into RGB, so a
  * picture is copied only once on its way from the decoder.
  */
 class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
-    private class Picture(val width: Int, val height: Int, val isFullRange: Boolean, val planes: List<Image>) {
+    private class Picture(val width: Int, val height: Int, val isFullRange: Boolean, val colors: VideoColors, val planes: List<Image>) {
         fun close() = planes.forEach(Image::close)
     }
 
@@ -46,11 +55,11 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
      * Copies a 4:2:0 picture and makes it the one on screen. [chroma] is one plane of U and V side by
      * side, or one plane of each.
      */
-    fun publish(width: Int, height: Int, isFullRange: Boolean, luma: Plane, chroma: List<Plane>) {
+    fun publish(width: Int, height: Int, isFullRange: Boolean, luma: Plane, chroma: List<Plane>, colors: VideoColors = VideoColors.Bt709) {
         val chromaWidth = (width + 1) / 2
         val chromaHeight = (height + 1) / 2
         val next = Picture(
-            width, height, isFullRange,
+            width, height, isFullRange, colors,
             listOf(copy(luma, width, height, GRAY)) +
                 if (chroma.size == 1) listOf(copy(chroma[0], (chromaWidth + 1) / 2, chromaHeight, PAIRS)) else chroma.map { copy(it, chromaWidth, chromaHeight, GRAY) },
         )
@@ -78,6 +87,7 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
         if (picture.planes.size == 2) builder.uniform("last", (picture.width + 1) / 2 - 1f, (picture.height + 1) / 2 - 1f)
         val (offset, lumaGain, chromaGain) = if (picture.isFullRange) Triple(0f, 1f, 1f) else Triple(16f / 255, 255f / 219, 255f / 224)
         builder.uniform("range", offset, lumaGain, chromaGain)
+        with(picture.colors) { builder.uniform("colors", redV, greenU, greenV, blueU) }
         val shader = builder.makeShader()
         canvas.save()
         canvas.translate(target.left, target.top)
@@ -129,17 +139,18 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
          */
         val PAIRS = ColorInfo(ColorType.RGBA_8888, ColorAlphaType.PREMUL, null)
 
-        /** BT.709. The color samples sit on the left pixel of each pair, hence the quarter. */
+        /** The color samples sit on the left pixel of each pair, hence the quarter. */
         fun effect(children: String, read: String) = RuntimeEffect.makeForShader(
             """
             uniform shader luma;
             $children
             uniform float3 range;
+            uniform float4 colors;
             half4 main(float2 p) {
                 float y = (luma.eval(p).r - range.x) * range.y;
                 float2 at = float2(p.x * 0.5 + 0.25, p.y * 0.5);
                 float2 c = ($read - 128.0 / 255.0) * range.z;
-                return half4(saturate(float3(y + 1.5748 * c.y, y - 0.187324 * c.x - 0.468124 * c.y, y + 1.8556 * c.x)), 1);
+                return half4(saturate(float3(y + colors.x * c.y, y - colors.y * c.x - colors.z * c.y, y + colors.w * c.x)), 1);
             }
             """.trimIndent(),
         )

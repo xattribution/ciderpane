@@ -50,8 +50,9 @@ import androidx.compose.ui.unit.dp
 import app.ciderpane.core.Icon
 import app.ciderpane.core.LinkState
 import app.ciderpane.core.fitDisplay
-import app.ciderpane.core.message
 import app.ciderpane.desktop.MacSession
+import app.ciderpane.desktop.PhoneSession
+import app.ciderpane.desktop.Session
 import app.ciderpane.desktop.Settings
 import dev.sebastiano.geppetto.ard.core.CursorState
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButton as MacButton
@@ -59,10 +60,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.skia.Rect
 
-/** The Mac fills the window. A slim bar above it holds the few controls; in full screen it lies over the Mac and hides. */
+/** The other device fills the window. A slim bar above it holds the few controls; in full screen it lies over the picture and hides. */
 @Composable
 fun SessionScreen(
-    session: MacSession,
+    session: Session,
     settings: Settings,
     isFullScreen: Boolean,
     onFullScreen: () -> Unit,
@@ -79,7 +80,11 @@ fun SessionScreen(
     Column(Modifier.fillMaxSize().background(Color.Black)) {
         if (!isFullScreen) Bar(session, settings, onFullScreen, onLeave)
         Box(Modifier.fillMaxSize()) {
-            Picture(session, isLive = state is LinkState.Live, bar.takeIf { isFullScreen })
+            val isLive = state is LinkState.Live
+            when (session) {
+                is MacSession -> Picture(session, isLive, bar.takeIf { isFullScreen })
+                is PhoneSession -> PhonePicture(session, isLive, bar.takeIf { isFullScreen })
+            }
             if (isFullScreen) FullScreenBar(session, settings, bar, isNeeded = state is LinkState.Ended, onFullScreen, onMinimize, onLeave)
             Status(session, state, onLeave, onRetry)
         }
@@ -87,13 +92,14 @@ fun SessionScreen(
 }
 
 @Composable
-private fun Bar(session: MacSession, settings: Settings, onFullScreen: () -> Unit, onLeave: () -> Unit) {
+private fun Bar(session: Session, settings: Settings, onFullScreen: () -> Unit, onLeave: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().height(40.dp).background(LocalColors.current.page).padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        IconButton(Icon.Back, "Disconnect", onLeave)
+        // A phone's own Back is on this bar too.
+        IconButton(if (session is PhoneSession) Icon.Close else Icon.Back, "Disconnect", onLeave)
         Spacer(Modifier.weight(1f))
         Choices(session, settings)
         IconButton(Icon.FullScreen, "Full screen (Ctrl+Alt+Enter)", onFullScreen)
@@ -101,8 +107,9 @@ private fun Bar(session: MacSession, settings: Settings, onFullScreen: () -> Uni
 }
 
 @Composable
-internal fun Choices(session: MacSession, settings: Settings) {
-    IconButton(if (settings.ctrlIsCommand) Icon.Command else Icon.Control, if (settings.ctrlIsCommand) "Ctrl is Command" else "Ctrl is Control", session::toggleCtrlIsCommand)
+internal fun Choices(session: Session, settings: Settings) {
+    if (session is PhoneSession) PhoneButtons(session)
+    if (session is MacSession) IconButton(if (settings.ctrlIsCommand) Icon.Command else Icon.Control, if (settings.ctrlIsCommand) "Ctrl is Command" else "Ctrl is Control", session::toggleCtrlIsCommand)
     IconButton(if (settings.playsSound) Icon.Sound else Icon.Muted, if (settings.playsSound) "Mute" else "Unmute", session::toggleSound)
 }
 
@@ -188,8 +195,8 @@ internal fun fitInside(area: IntSize, width: Int, height: Int): Rect? {
 }
 
 @Composable
-private fun Status(session: MacSession, state: LinkState, onLeave: () -> Unit, onRetry: (String?) -> Unit) {
-    val name = session.mac.name
+private fun Status(session: Session, state: LinkState, onLeave: () -> Unit, onRetry: (String?) -> Unit) {
+    val name = session.device.name
     when (state) {
         is LinkState.Live -> Unit
         LinkState.Connecting -> Waiting("Connecting to $name", onLeave)
@@ -198,13 +205,13 @@ private fun Status(session: MacSession, state: LinkState, onLeave: () -> Unit, o
         is LinkState.Reconnecting -> Waiting("Reconnecting to $name", onLeave)
         is LinkState.SomeoneElseSignedIn -> Panel("${state.name} is using $name") {
             Button("Cancel", onLeave)
-            Button("Use my own session", session::useOwnSession, isPrimary = true)
+            Button("Use my own session", { (session as MacSession).useOwnSession() }, isPrimary = true)
         }
         is LinkState.Ended -> {
             var password by remember { mutableStateOf("") }
             val focus = remember { FocusRequester() }
             Panel(
-                state.because.message(),
+                state.words,
                 field = if (!state.needsPassword) null else ({
                     Field("Password", password, { password = it }, isPassword = true, focus = focus, onEnter = { if (password.isNotEmpty()) onRetry(password) })
                     LaunchedEffect(Unit) { focus.requestFocus() }

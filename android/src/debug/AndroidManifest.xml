@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Only in debug builds, and only for a computer with debugging: lets the Windows tests share the phone they run against. -->
+        <receiver android:name=".ShareForTest" android:exported="true" android:permission="android.permission.DUMP" />
+    </application>
+</manifest>

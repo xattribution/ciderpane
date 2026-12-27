@@ -44,6 +44,8 @@ data class Device(
     val hasProvedItself: Boolean = false,
     /** Who a phone is: the hash of its key, from pairing. An address is only a place to look for it. */
     val key: String? = null,
+    /** Where a phone last said it can be found, beside the [addresses] the user knows of. */
+    val learned: List<Address> = emptyList(),
 ) {
     /** This device as filled in on a form, with what was typed for its [addresses]. */
     fun filledIn(name: String, addresses: List<String>, username: String): Device {
@@ -71,6 +73,18 @@ class DeviceBook(private val file: File, private val secrets: SecretBox) {
     fun markProved(id: String) {
         val device = _devices.value.find { it.id == id } ?: return
         if (!device.hasProvedItself) put(device.copy(hasProvedItself = true))
+    }
+
+    /** Keeps where the phone says it can be found from now on. */
+    fun learn(id: String, addresses: List<Address>) {
+        val device = _devices.value.find { it.id == id } ?: return
+        if (addresses.isNotEmpty() && device.learned != addresses) put(device.copy(learned = addresses))
+    }
+
+    /** Adds a phone that was just paired. One that was here before keeps its name and addresses. */
+    fun addPaired(phone: Device): Device {
+        val before = _devices.value.find { it.key == phone.key }
+        return (before?.copy(addresses = (phone.addresses + before.addresses).distinct().nearestFirst()) ?: phone).also(::put)
     }
 
     @Synchronized

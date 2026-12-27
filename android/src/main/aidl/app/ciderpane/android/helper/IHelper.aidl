@@ -5,8 +5,11 @@ interface IHelper {
     /** The app version it was started from. */
     int version();
 
-    /** Starts scrcpy with these options. Returns its picture, sound and control connections, in that order. */
+    /** Starts scrcpy with these options, instead of any that still runs. Returns its picture, sound and control connections, in that order. */
     ParcelFileDescriptor[] open(in String[] options);
+
+    /** Ends scrcpy, and with it its connections. */
+    void end();
 
     /** Puts a fresh helper from the app as it is installed now in this one's place. */
     void renew();

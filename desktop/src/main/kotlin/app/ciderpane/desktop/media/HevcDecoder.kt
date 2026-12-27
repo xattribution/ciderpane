@@ -171,7 +171,11 @@ class HevcDecoder(
                     isHardware = false
                     decoded
                 }
-                publish(inMemory, isFullRange = decoded.color_range() == AVCOL_RANGE_JPEG || inMemory.format() == AV_PIX_FMT_YUVJ420P, decoded.width(), decoded.height())
+                val colors = when (decoded.colorspace()) {
+                    AVCOL_SPC_BT470BG, AVCOL_SPC_SMPTE170M -> VideoColors.Bt601
+                    else -> VideoColors.Bt709
+                }
+                publish(inMemory, colors, isFullRange = decoded.color_range() == AVCOL_RANGE_JPEG || inMemory.format() == AV_PIX_FMT_YUVJ420P, decoded.width(), decoded.height())
                 events.decoded(decoded.pts())
             } finally {
                 av_frame_unref(decoded)
@@ -179,14 +183,14 @@ class HevcDecoder(
         }
     }
 
-    private fun publish(frame: AVFrame, isFullRange: Boolean, width: Int, height: Int) {
+    private fun publish(frame: AVFrame, colors: VideoColors, isFullRange: Boolean, width: Int, height: Int) {
         fun plane(index: Int) = Plane(frame.data(index).address(), frame.linesize(index))
         val chroma = when (frame.format()) {
             AV_PIX_FMT_NV12 -> listOf(plane(1))
             AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUVJ420P -> listOf(plane(1), plane(2))
             else -> error("unexpected pixel format ${frame.format()}")
         }
-        surface.publish(width, height, isFullRange, plane(0), chroma)
+        surface.publish(width, height, isFullRange, plane(0), chroma, colors)
     }
 
     private fun free() {

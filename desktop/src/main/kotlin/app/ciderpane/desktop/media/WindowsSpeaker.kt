@@ -18,20 +18,30 @@ import org.bytedeco.ffmpeg.global.avutil.*
 import org.bytedeco.javacpp.BytePointer
 import org.bytedeco.javacpp.FloatPointer
 
-/** Decodes the Mac's sound: AAC-ELD, 48 kHz stereo, 480 samples in each packet. The stream never says so. */
-class SoundDecoder : AutoCloseable {
+/** How a device sends its sound, with this many samples in each packet. Always 48 kHz and stereo. */
+enum class SoundFormat(val samples: Int) {
+    /** AAC-ELD. A Mac's stream never says so. */
+    MacEld(480),
+    Opus(960),
+}
+
+class SoundDecoder(format: SoundFormat = SoundFormat.MacEld) : AutoCloseable {
     private val context: AVCodecContext
     private val packet = av_packet_alloc()
     private val frame = av_frame_alloc()
 
     init {
-        val codec = checkNotNull(avcodec_find_decoder(AV_CODEC_ID_AAC)) { "FFmpeg has no AAC decoder" }
+        val codec = checkNotNull(avcodec_find_decoder(if (format == SoundFormat.Opus) AV_CODEC_ID_OPUS else AV_CODEC_ID_AAC)) { "FFmpeg has no $format decoder" }
         context = avcodec_alloc_context3(codec)
         context.sample_rate(SAMPLE_RATE)
-        val config = BytePointer(av_mallocz((ELD_CONFIG.size + AV_INPUT_BUFFER_PADDING_SIZE).toLong()))
-        config.put(ELD_CONFIG, 0, ELD_CONFIG.size)
-        context.extradata(config)
-        context.extradata_size(ELD_CONFIG.size)
+        if (format == SoundFormat.MacEld) {
+            val config = BytePointer(av_mallocz((ELD_CONFIG.size + AV_INPUT_BUFFER_PADDING_SIZE).toLong()))
+            config.put(ELD_CONFIG, 0, ELD_CONFIG.size)
+            context.extradata(config)
+            context.extradata_size(ELD_CONFIG.size)
+        } else {
+            av_channel_layout_default(context.ch_layout(), 2)
+        }
         check("avcodec_open2", avcodec_open2(context, codec, null as AVDictionary?))
     }
 
@@ -79,8 +89,8 @@ class SoundDecoder : AutoCloseable {
     }
 }
 
-/** Plays the Mac's sound on the default output. Trouble with sound never touches the picture. */
-class WindowsSpeaker(private val log: (String) -> Unit = {}) : Speaker {
+/** Plays the other device's sound on the default output. Trouble with sound never touches the picture. */
+class WindowsSpeaker(private val format: SoundFormat = SoundFormat.MacEld, private val log: (String) -> Unit = {}) : Speaker {
     private class Packet(val bytes: ByteArray, val timestamp: UInt)
 
     private val queue = ArrayBlockingQueue<Packet>(100)
@@ -137,8 +147,8 @@ class WindowsSpeaker(private val log: (String) -> Unit = {}) : Speaker {
             try {
                 val gap = expected?.let { abs((packet.timestamp - it).toInt()) } ?: 0
                 if (gap > SoundDecoder.SAMPLE_RATE / 4) release()
-                expected = packet.timestamp + PACKET_FRAMES
-                val pcm = (decoder ?: SoundDecoder().also { decoder = it }).decode(packet.bytes) ?: continue
+                expected = packet.timestamp + format.samples.toUInt()
+                val pcm = (decoder ?: SoundDecoder(format).also { decoder = it }).decode(packet.bytes) ?: continue
                 val output = line ?: open().also { line = it }
                 val waiting = maxOf(0L, written - output.longFramePosition)
                 val decision = cushion.admit((waiting * 1_000_000 / SoundDecoder.SAMPLE_RATE).microseconds, System.nanoTime().nanoseconds)
@@ -169,7 +179,6 @@ class WindowsSpeaker(private val log: (String) -> Unit = {}) : Speaker {
     }
 
     private companion object {
-        val PACKET_FRAMES = 480u
         const val IDLE_NS = 5_000_000_000L
         const val RETRY_NS = 1_000_000_000L
     }

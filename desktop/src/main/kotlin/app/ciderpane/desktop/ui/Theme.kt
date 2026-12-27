@@ -54,6 +54,9 @@ object Type {
     val body = TextStyle(fontFamily = family, fontSize = 15.sp, lineHeight = 21.sp)
     val strong = body.copy(fontWeight = FontWeight.SemiBold)
     val title = TextStyle(fontFamily = family, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+
+    /** Digits to compare with another screen. */
+    val digits = TextStyle(fontFamily = family, fontSize = 44.sp, lineHeight = 52.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
 }
 
 object Radius {
