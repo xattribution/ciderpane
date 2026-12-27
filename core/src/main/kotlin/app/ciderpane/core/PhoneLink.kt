@@ -1,6 +1,9 @@
 package app.ciderpane.core
 
 import app.ciderpane.link.Address
+import app.ciderpane.link.FileSink
+import app.ciderpane.link.FileToSend
+import app.ciderpane.link.FilesFailed
 import app.ciderpane.link.Identity
 import app.ciderpane.link.Message
 import app.ciderpane.link.PairingFailed
@@ -23,6 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -66,6 +70,13 @@ class PhoneLink(
 
     /** What is copied on the phone. */
     val clipboard = _clipboard.receiveAsFlow()
+
+    /** Files that the phone sends. */
+    class Incoming(val files: Message.Files, val stop: () -> Unit)
+
+    /** Takes them in. See [app.ciderpane.link.FileMover]. */
+    @Volatile
+    var receiver: (Incoming) -> FileSink = { throw FilesFailed("Files can't be sent there.") }
 
     private val lock = Any()
     private val stall = DecodeStallDetector()
@@ -118,6 +129,13 @@ class PhoneLink(
 
     fun copy(text: String) = send { Message.Clipboard(text) }
 
+    /** Sends files, and returns once the phone has them all. Throws [FilesFailed]. */
+    suspend fun send(files: List<FileToSend>, use: Message.Files.Use, progress: (Long) -> Unit = {}) {
+        val viewer = _viewer.value ?: throw FilesFailed("The phone isn't connected.")
+        if ("files" !in viewer.host.abilities) throw FilesFailed("Update Ciderpane on the phone to send files to it.")
+        runInterruptible(Dispatchers.IO) { viewer.files.send(files, use, progress) }
+    }
+
     private fun send(message: (stream: Int) -> Message) {
         val viewer = _viewer.value ?: return
         viewer.send(message(_stream.value?.number ?: return))
@@ -169,6 +187,7 @@ class PhoneLink(
                 if (shape != null) _state.value = LinkState.Live(shape.width, shape.height)
             }
             connected = viewer
+            viewer.files.receiver = { files -> receiver(Incoming(files) { viewer.files.stopReceiving(files.id) }) }
             viewer.send(request(viewer.address.reach))
             viewer.receiveEach(::receive)
         } catch (failure: CancellationException) {

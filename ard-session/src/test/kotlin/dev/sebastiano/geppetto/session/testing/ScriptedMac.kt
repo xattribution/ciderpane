@@ -32,6 +32,8 @@ import dev.sebastiano.geppetto.ard.protocol.SessionSelectResult
 import dev.sebastiano.geppetto.ard.protocol.VirtualDisplayMode
 import dev.sebastiano.geppetto.ard.wire.InboundBuffer
 import dev.sebastiano.geppetto.ard.wire.WireException
+import dev.sebastiano.geppetto.ard.protocol.FileTransferItem as FileItem
+import dev.sebastiano.geppetto.ard.protocol.FileTransferMessage.Body as FileBody
 import dev.sebastiano.geppetto.ard.wire.WireReader
 import dev.sebastiano.geppetto.ard.wire.WireWriter
 import java.math.BigInteger
@@ -236,6 +238,9 @@ class ScriptedMac(private val stream: PipeStream, val options: Options = Options
 
         /** A drag entering the picture, by the names of the files it carries. No names: the drag is over. */
         data class Drag(val token: UInt, val names: List<String>) : Received
+
+        /** Added for Ciderpane: a part of a file transfer. */
+        data class File(val message: dev.sebastiano.geppetto.ard.protocol.FileTransferMessage) : Received
 
         /** A request for what the drag held on the Mac carries (`0x0e`). */
         data class DragRequest(val token: UInt) : Received
@@ -562,6 +567,16 @@ class ScriptedMac(private val stream: PipeStream, val options: Options = Options
                     val note = reader.sub(reader.u16().toInt())
                     return Received.Curtain(visible == 0, String(note.rest(), Charsets.UTF_8))
                 }
+                ClientMessageType.fileTransfer -> {
+                    reader.skip(1)
+                    val body = reader.take(reader.u32().toInt())
+                    val whole = WireWriter()
+                    whole.u8(type)
+                    whole.u8(0)
+                    whole.u32(body.size)
+                    whole.bytes(body)
+                    return Received.File(dev.sebastiano.geppetto.ard.protocol.FileTransferMessage.parse(WireReader(whole.data)))
+                }
                 ClientMessageType.dragPasteboard -> {
                     reader.skip(3)
                     val token = reader.u32()
@@ -693,6 +708,58 @@ class ScriptedMac(private val stream: PipeStream, val options: Options = Options
         send(writer.data)
     }
 
+    /** Added for Ciderpane: the files on this Mac, by their paths, with folders only in the paths. */
+    val disk = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+
+    /** Folders this account may not write to. */
+    val lockedFolders = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val uploads = HashMap<UInt, Upload>()
+
+    private class Upload(val folder: String) {
+        val path = ArrayList<String>()
+        val files = LinkedHashMap<String, java.io.ByteArrayOutputStream>()
+        var last: java.io.ByteArrayOutputStream? = null
+    }
+
+    /** What a Mac does with a part of a file transfer. */
+    private fun answer(message: dev.sebastiano.geppetto.ard.protocol.FileTransferMessage) {
+        fun reply(body: FileBody) = send(dev.sebastiano.geppetto.ard.protocol.FileTransferMessage(message.transferID, body).encoded())
+        when (val body = message.body) {
+            is FileBody.Destination -> uploads[message.transferID] = Upload(body.path.trimEnd('/'))
+            is FileBody.Item -> uploads[message.transferID]?.run {
+                while (path.size > body.item.depth.toInt()) path.removeAt(path.lastIndex)
+                path += body.item.name
+                last = if (body.item.kind == FileItem.Kind.File) files.getOrPut(path.joinToString("/")) { java.io.ByteArrayOutputStream() } else null
+            }
+            is FileBody.Data -> uploads[message.transferID]?.last?.write(body.bytes)
+            FileBody.End -> uploads.remove(message.transferID)?.run {
+                val name = files.keys.firstOrNull()?.substringBefore('/') ?: path.first()
+                if (folder in lockedFolders) return reply(FileBody.Received(name, 5u))
+                files.forEach { (path, bytes) -> disk["$folder/$path"] = bytes.toByteArray() }
+                reply(FileBody.Received(name, 0u))
+            }
+            is FileBody.Fetch -> {
+                val inside = disk.filterKeys { it == body.path || it.startsWith(body.path + "/") }.toSortedMap()
+                if (inside.isEmpty()) return reply(FileBody.Aborted(-43))
+                fun item(name: String, depth: Int, bytes: ByteArray?) = reply(
+                    FileBody.Item(FileItem(if (bytes == null) FileItem.Kind.Folder else FileItem.Kind.File, name = name, depth = depth.toUShort(), mode = 0u, dataSize = (bytes?.size ?: 0).toULong())),
+                )
+                val parent = body.path.substringBeforeLast('/')
+                val folders = LinkedHashSet<String>()
+                val total = inside.values.sumOf { it.size }.toULong()
+                reply(FileBody.Summary(dev.sebastiano.geppetto.ard.protocol.FileTransferSummary(0u, total, total, inside.size.toULong(), 0u)))
+                for ((path, bytes) in inside) {
+                    val parts = path.removePrefix("$parent/").split('/')
+                    for (depth in 0 until parts.lastIndex) if (folders.add(parts.take(depth + 1).joinToString("/"))) item(parts[depth], depth, null)
+                    item(parts.last(), parts.lastIndex, bytes)
+                    bytes.toList().chunked(65536).forEach { reply(FileBody.Data(it.toByteArray())) }
+                }
+                reply(FileBody.End)
+            }
+            else -> Unit
+        }
+    }
+
     /**
      * A drag of files begins on the Mac under the pointer. A Mac announces it, unasked, to the
      * viewer it has marked as the drag's owner: the one whose pointer event had exactly the left
@@ -721,7 +788,7 @@ class ScriptedMac(private val stream: PipeStream, val options: Options = Options
             archive.u32(1) // tags
             counted("com.apple.ostype")
             counted("furl")
-            counted(java.io.File(path).toURI().toString())
+            counted(URI("file", null, path, null).toASCIIString())
             if (index != 0) continue
             counted("com.apple.remotedesktop.dragimage-png")
             archive.u32(0)
@@ -1260,6 +1327,7 @@ class ScriptedMac(private val stream: PipeStream, val options: Options = Options
                             ),
                         )
                     }
+                    is Received.File -> answer(message.message)
                     is Received.PasteboardFetch -> pasteboard?.let { send(dev.sebastiano.geppetto.ard.protocol.PasteboardArchive.message(it, message.token)) }
                     is Received.DisplayConfiguration -> configured(message.modes)
                     is Received.MediaOffer -> offered(message.videoKeys)

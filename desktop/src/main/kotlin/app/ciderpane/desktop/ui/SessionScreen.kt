@@ -42,6 +42,8 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -86,6 +88,8 @@ fun SessionScreen(
                 is PhoneSession -> PhonePicture(session, isLive, bar.takeIf { isFullScreen })
             }
             if (isFullScreen) FullScreenBar(session, settings, bar, isNeeded = state is LinkState.Ended, onFullScreen, onMinimize, onLeave)
+            val transfers by session.transfers.items.collectAsState()
+            TransferPanel(transfers, session.transfers::forget, Modifier.align(Alignment.BottomEnd))
             Status(session, state, onLeave, onRetry)
         }
     }
@@ -131,6 +135,14 @@ private fun Picture(session: MacSession, isLive: Boolean, bar: FullScreenBarStat
         if (isLive && isWindowFocused && !hasFocus) focus.requestFocus()
     }
 
+    // What is being dragged on the Mac can be let go on the strip, or outside of the window.
+    val dragged by session.dragged.collectAsState(null)
+    var strip by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+    var isOverStrip by remember { mutableStateOf(false) }
+
+    fun leavesMac(position: Offset) =
+        dragged != null && (position in strip || position.x < 0 || position.y < 0 || position.x >= area.width || position.y >= area.height)
+
     fun picture(): Rect? = session.surface.size?.let { (width, height) -> fitInside(area, width, height) }
 
     fun onMac(position: Offset): Pair<Int, Int>? {
@@ -141,7 +153,7 @@ private fun Picture(session: MacSession, isLive: Boolean, bar: FullScreenBarStat
     }
 
     Canvas(
-        Modifier.fillMaxSize()
+        Modifier.fillMaxSize().takesFiles(session, isLive, ::picture) {}
             .onSizeChanged {
                 area = it
                 if (it.width > 0 && it.height > 0) session.resize(fitDisplay(it.width, it.height, density.toDouble()))
@@ -153,6 +165,7 @@ private fun Picture(session: MacSession, isLive: Boolean, bar: FullScreenBarStat
             .onPointerEvent(PointerEventType.Move) { event ->
                 val position = event.changes.first().position
                 onMac(position)?.let { (x, y) -> session.movePointer(x, y) }
+                isOverStrip = leavesMac(position)
                 // Something dragged to the top of the Mac isn't a call for the bar.
                 bar?.isAtEdge = position.y < 2 && !event.buttons.areAnyPressed && bar.covers(position.x, area.width)
             }
@@ -161,7 +174,11 @@ private fun Picture(session: MacSession, isLive: Boolean, bar: FullScreenBarStat
                 focus.requestFocus()
                 press(event.button, true, onMac(event.changes.first().position), session)
             }
-            .onPointerEvent(PointerEventType.Release) { event -> press(event.button, false, onMac(event.changes.first().position), session) }
+            .onPointerEvent(PointerEventType.Release) { event ->
+                val position = event.changes.first().position
+                val at = onMac(position)
+                if (event.button == PointerButton.Primary && at != null && leavesMac(position)) session.takeDrag(at.first, at.second) else press(event.button, false, at, session)
+            }
             .onPointerEvent(PointerEventType.Scroll) { event ->
                 val delta = event.changes.first().scrollDelta
                 session.scroll(delta.x, delta.y)
@@ -171,6 +188,14 @@ private fun Picture(session: MacSession, isLive: Boolean, bar: FullScreenBarStat
         val target = session.surface.size?.let { (width, height) -> fitInside(IntSize(size.width.toInt(), size.height.toInt()), width, height) } ?: return@Canvas
         drawIntoCanvas { session.surface.draw(it.nativeCanvas, target) }
         if (!isLive) drawRect(Color.Black, Offset.Zero, Size(size.width, size.height), alpha = 0.45f)
+    }
+    if (dragged != null) {
+        Box(Modifier.fillMaxSize()) {
+            DropStrip(
+                "Drop here to copy to this PC", isOverStrip,
+                Modifier.align(Alignment.TopCenter).onGloballyPositioned { strip = it.boundsInParent() },
+            )
+        }
     }
 }
 

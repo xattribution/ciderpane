@@ -96,6 +96,40 @@ sealed interface Message {
 
     data class Clipboard(val text: String) : Message
 
+    /** The bytes of these [files] follow, one after the other, as [FilePart]s with this [id]. */
+    @Serializable
+    data class Files(val id: Int, val use: Use, val files: List<File>) : Message {
+        /** [name] may have folders in front, with `/` between them: see [path]. */
+        @Serializable
+        data class File(val name: String, val size: Long, val type: String? = null, val modified: Long? = null) {
+            /** The folders and then the file. Safe to use below a folder. */
+            val path: List<String> get() = name.split('/')
+        }
+
+        @Serializable
+        enum class Use {
+            /** To be kept where downloads go. */
+            @SerialName("save") Save,
+
+            /** Kept, and on the clipboard too. */
+            @SerialName("paste") Paste,
+
+            /** Only on the clipboard, as with a picture that was copied and is no file. */
+            @SerialName("clipboard") Clipboard,
+        }
+
+        val size: Long get() = files.sumOf { it.size }
+    }
+
+    class FilePart(val id: Int, val data: ByteArray) : Message
+
+    /** [isSender] tells whose [id] this is: both sides count their own. */
+    @Serializable
+    data class FilesEnd(val id: Int, val isSender: Boolean, val result: Result, val detail: String? = null) : Message {
+        @Serializable
+        enum class Result { @SerialName("done") Done, @SerialName("stopped") Stopped, @SerialName("failed") Failed }
+    }
+
     @Serializable
     data class Notice(val notice: String, val detail: String? = null) : Message {
         companion object {
@@ -138,12 +172,16 @@ object Wire {
         is Message.Clipboard -> 17
         is Message.Notice -> 18
         is Message.Ping -> 19
+        is Message.Files -> 21
+        is Message.FilePart -> 22
+        is Message.FilesEnd -> 23
     }
 
     /** The longest body of each kind. More is a broken or hostile peer. */
     fun limit(kind: Int): Int = when (kind) {
         7 -> 16 shl 20
         17 -> 4 shl 20
+        21 -> 2 shl 20
         5, 8 -> 0
         else -> 64 shl 10
     }
@@ -157,6 +195,9 @@ object Wire {
             is Message.Stream -> json.encodeToString(message).encodeToByteArray()
             is Message.Action -> json.encodeToString(message).encodeToByteArray()
             is Message.Notice -> json.encodeToString(message).encodeToByteArray()
+            is Message.Files -> json.encodeToString(message).encodeToByteArray()
+            is Message.FilesEnd -> json.encodeToString(message).encodeToByteArray()
+            is Message.FilePart -> bytes(4 + message.data.size) { putInt(message.id).put(message.data) }
             is Message.Text -> message.text.encodeToByteArray()
             is Message.Clipboard -> message.text.encodeToByteArray()
             Message.Close, Message.Keyframe -> ByteArray(0)
@@ -206,6 +247,9 @@ object Wire {
                 17 -> Message.Clipboard(body.decodeToString())
                 18 -> json.decodeFromString<Message.Notice>(body.decodeToString())
                 19 -> Message.Ping(data.get().toInt() and 1 == 1, data.getLong())
+                21 -> json.decodeFromString<Message.Files>(body.decodeToString()).also(::check)
+                22 -> Message.FilePart(data.getInt(), rest())
+                23 -> json.decodeFromString<Message.FilesEnd>(body.decodeToString())
                 else -> null
             }
         } catch (short: java.nio.BufferUnderflowException) {
@@ -214,6 +258,17 @@ object Wire {
             throw BadMessage("kind $kind can't be read")
         }
     }
+
+    private fun check(files: Message.Files) {
+        if (files.files.isEmpty()) throw BadMessage("no files")
+        for (file in files.files) {
+            if (file.size !in 0..MOST_FILE_BYTES) throw BadMessage("a file of ${file.size} bytes")
+            val path = file.path
+            if (path.size > 64 || path.any { it.isBlank() || it == "." || it == ".." || it.length > 255 || it.any { sign -> sign == '\\' || sign.isISOControl() } }) throw BadMessage("a file's name")
+        }
+    }
+
+    private const val MOST_FILE_BYTES = 1L shl 44
 
     private inline fun bytes(size: Int, fill: ByteBuffer.() -> Unit): ByteArray = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN).apply(fill).array()
 }

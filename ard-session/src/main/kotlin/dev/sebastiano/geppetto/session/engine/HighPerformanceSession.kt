@@ -282,6 +282,12 @@ class HighPerformanceSession(
      */
     val pasteboardChanges: SharedFlow<Unit> = _pasteboardChanges.asSharedFlow()
 
+    /** Added for Ciderpane: files dragged into the Mac's picture or out of it. */
+    val fileDrags = FileDrags(
+        point = { x, y, pressed -> if (pressed) pressPointer(PointerButton.Primary, x, y) else releasePointer(PointerButton.Primary, x, y) },
+        send = { message -> synchronized(inputLock) { if (!isFinished.get()) deliverInput(listOf(message)) } },
+    )
+
     /**
      * Screen Sharing's own file transfer: send files to the Mac, and fetch files from it by path.
      * Transfers run one at a time.
@@ -591,8 +597,12 @@ class HighPerformanceSession(
             }
             is ServerEvent.Pasteboard -> deliverPasteboard(event.data)
             is ServerEvent.FileTransfer -> fileTransfers.receive(event.message)
-            is ServerEvent.Drag -> detail("drag from the Mac: ${event.drag}")
-            is ServerEvent.DropDestination -> detail("drop destination: ${event.destination}")
+            is ServerEvent.Drag -> try {
+                fileDrags.receive(event.drag)
+            } catch (error: WireException) {
+                note("a drag from the Mac can't be read")
+            }
+            is ServerEvent.DropDestination -> fileDrags.receive(event.destination)
             else -> {}
         }
     }
@@ -1570,6 +1580,7 @@ class HighPerformanceSession(
         for (waiter in pasteboardWaiters.values) waiter.cancel()
         pasteboardWaiters.clear()
         fileTransfers.close()
+        fileDrags.close()
         _state.value = ended
         ownSessionChosen.cancel()
         // Closing runs outside the session's scope, which is cancelled here.

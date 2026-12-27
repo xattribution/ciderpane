@@ -2,6 +2,7 @@ package app.ciderpane.desktop.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -9,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -62,6 +64,8 @@ internal fun PhonePicture(session: PhoneSession, isLive: Boolean, bar: FullScree
         if (isLive && isWindowFocused && !hasFocus) focus.requestFocus()
     }
 
+    var isOver by remember { mutableStateOf(false) }
+
     /** Where on the phone this is: 0 to 1 each way, and outside of that beside it. */
     fun onPhone(position: Offset): Offset? {
         val shown = session.surface.size?.let { (width, height) -> fitInside(area, width, height) } ?: return null
@@ -71,7 +75,7 @@ internal fun PhonePicture(session: PhoneSession, isLive: Boolean, bar: FullScree
     fun Offset.isOnPhone() = x in 0f..1f && y in 0f..1f
 
     Canvas(
-        Modifier.fillMaxSize()
+        Modifier.fillMaxSize().takesFiles(session, isLive, { session.surface.size?.let { (width, height) -> fitInside(area, width, height) } }) { isOver = it }
             .onSizeChanged { area = it }
             .focusRequester(focus).onFocusChanged { hasFocus = it.isFocused }.focusable()
             // The keyboard hook has the keys. Whatever still gets here must not move the focus.
@@ -106,4 +110,5 @@ internal fun PhonePicture(session: PhoneSession, isLive: Boolean, bar: FullScree
         drawIntoCanvas { session.surface.draw(it.nativeCanvas, target) }
         if (!isLive) drawRect(Color.Black, Offset.Zero, Size(size.width, size.height), alpha = 0.45f)
     }
+    if (isOver) Box(Modifier.fillMaxSize()) { DropStrip("Drop to copy to ${session.device.name}", true, Modifier.align(Alignment.TopCenter)) }
 }

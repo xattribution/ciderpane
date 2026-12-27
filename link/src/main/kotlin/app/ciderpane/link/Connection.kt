@@ -37,11 +37,16 @@ class Connection private constructor(private val plain: Socket, private val secu
     // What waits to be sent. Pictures wait apart, so that everything else gets past them.
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
+    private val roomForFiles = lock.newCondition()
     private val urgent = ArrayDeque<ByteArray>()
     private var urgentBytes = 0
     private var sounds = ArrayDeque<ByteArray>()
     private val pictures = ArrayDeque<Pair<Long, Message.Picture>>()
     private var needsKeyframe = false
+
+    /** Files go out between the pictures, and never pile up here. */
+    private val files = ArrayDeque<ByteArray>()
+    private var wasPicture = false
     private var isEnding = false
 
     init {
@@ -84,22 +89,51 @@ class Connection private constructor(private val plain: Socket, private val secu
         if (fellBehind) onFallingBehind()
     }
 
+    /** For what belongs to files, in order. Waits while enough is on its way already. */
+    internal fun sendWithFiles(message: Message) {
+        val bytes = Wire.encode(message)
+        lock.withLock {
+            while (files.size >= MOST_FILE_PARTS && !isEnding) roomForFiles.await()
+            if (isEnding) throw IOException("the connection has ended")
+            files += bytes
+            changed.signal()
+        }
+    }
+
+    /** What to send next. Under [lock]. */
+    private fun next(): ByteArray? {
+        urgent.removeFirstOrNull()?.let {
+            urgentBytes -= it.size
+            return it
+        }
+        sounds.removeFirstOrNull()?.let { return it }
+        if (files.isNotEmpty() && (wasPicture || pictures.isEmpty())) {
+            wasPicture = false
+            return files.removeFirst().also { roomForFiles.signalAll() }
+        }
+        wasPicture = true
+        return pictures.removeFirstOrNull()?.let { Wire.encode(it.second) }
+    }
+
     private fun write() {
         try {
             val output = BufferedOutputStream(secure.outputStream, 16 shl 10)
             while (true) {
                 val next = lock.withLock {
-                    while (urgent.isEmpty() && sounds.isEmpty() && pictures.isEmpty()) {
+                    var next = next()
+                    while (next == null) {
                         output.flushUnlocked(lock)
-                        if (urgent.isNotEmpty() || sounds.isNotEmpty() || pictures.isNotEmpty()) break
+                        next = next()
+                        if (next != null) break
                         if (isEnding) {
                             // Closing now could throw away what the other side hasn't read yet. [end] closes a moment later.
                             if (!isClosed.get()) plain.shutdownOutput()
                             return
                         }
                         changed.await()
+                        next = next()
                     }
-                    urgent.removeFirstOrNull()?.also { urgentBytes -= it.size } ?: sounds.removeFirstOrNull() ?: Wire.encode(pictures.removeFirst().second)
+                    next
                 }
                 output.write(next)
             }
@@ -143,6 +177,8 @@ class Connection private constructor(private val plain: Socket, private val secu
             isEnding = true
             pictures.clear()
             sounds.clear()
+            files.clear()
+            roomForFiles.signalAll()
             changed.signal()
         }
         // A peer that has stopped reading doesn't get to keep the connection.
@@ -159,6 +195,8 @@ class Connection private constructor(private val plain: Socket, private val secu
             urgent.clear()
             sounds.clear()
             pictures.clear()
+            files.clear()
+            roomForFiles.signalAll()
             changed.signal()
         }
         // Closing the outer one can wait for a write that is stuck.
@@ -168,6 +206,7 @@ class Connection private constructor(private val plain: Socket, private val secu
     companion object {
         private const val PATIENCE_NS = 150_000_000L
         private const val MOST_SOUNDS = 10
+        private const val MOST_FILE_PARTS = 4
         private const val MOST_URGENT_BYTES = 16 shl 20
         private const val CONNECT_MS = 10_000
         private const val HANDSHAKE_MS = 8_000

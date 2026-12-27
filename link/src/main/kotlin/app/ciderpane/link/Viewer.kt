@@ -12,6 +12,8 @@ class Viewer private constructor(private val connection: Connection, private val
     /** Who the other device is. */
     val hostKey: String get() = connection.peer
 
+    val files = FileMover(connection)
+
     fun send(message: Message) = connection.send(message)
 
     /** The next message. Blocks, and throws when the connection is lost. */
@@ -22,6 +24,7 @@ class Viewer private constructor(private val connection: Connection, private val
                 if (!message.isAnswer) connection.send(message.copy(isAnswer = true))
                 continue
             }
+            if (files.receive(message)) continue
             return message
         }
     }
@@ -29,7 +32,11 @@ class Viewer private constructor(private val connection: Connection, private val
     /** Hands every message to [handle] until the connection is lost, which throws. Cancelling closes it. */
     suspend fun receiveEach(handle: (Message) -> Unit): Nothing =
         blocking<Nothing>(this) {
-            while (true) handle(receive())
+            try {
+                while (true) handle(receive())
+            } finally {
+                files.close()
+            }
             @Suppress("UNREACHABLE_CODE") error("never")
         }
 

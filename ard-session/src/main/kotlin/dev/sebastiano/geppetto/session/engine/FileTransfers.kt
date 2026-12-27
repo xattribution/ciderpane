@@ -5,7 +5,7 @@
 // content is a stream, not a path) or an UploadFolder of them, instead of a LocalTransferPlan. A
 // download writes into a staging folder under a local directory and moves the top item into place
 // when it is complete. Symbolic links are left out of downloads. Resource forks are counted and
-// dropped. Browsing is not offered.
+// dropped. Browsing is not offered. Ciderpane added [FileTransfers.localName].
 package dev.sebastiano.geppetto.session.engine
 
 import dev.sebastiano.geppetto.ard.protocol.FileTransferDate
@@ -128,6 +128,9 @@ class FileTransfers(
     private val stopped = ConcurrentHashMap.newKeySet<UInt>()
 
     @Volatile private var isClosed = false
+
+    /** What a file of the Mac is called here, where not every name may be allowed. */
+    @Volatile var localName: (String) -> String = { it }
 
     /** Where uploads go unless the user picks another folder. */
     val defaultUploadDirectory: String get() = "~/Downloads"
@@ -350,7 +353,7 @@ class FileTransfers(
             throw FileTransferFailure.SessionEnded()
         }
         val receiver = FileTransferReceiver()
-        val writer = DownloadWriter(directory)
+        val writer = DownloadWriter(directory, localName)
         try {
             send(id, Body.Fetch(remotePath))
             return FileTransferInflater().use { inflater ->
@@ -410,7 +413,7 @@ class FileTransfers(
      * Writes one download into a staging folder inside [directory], then moves the top item into
      * [directory] under a free name.
      */
-    private class DownloadWriter(private val directory: File) {
+    private class DownloadWriter(private val directory: File, private val localName: (String) -> String) {
         private val staging = File(directory, ".geppetto-partial-${System.nanoTime()}")
         private var top: File? = null
         private var output: OutputStream? = null
@@ -418,8 +421,8 @@ class FileTransfers(
         private val modified = mutableListOf<Pair<File, Instant>>()
 
         private fun place(path: List<String>, item: FileTransferItem): File {
-            val root = top ?: File(staging, item.name).also { top = it }
-            return path.fold(root) { folder, name -> File(folder, name) }
+            val root = top ?: File(staging, localName(item.name)).also { top = it }
+            return path.fold(root) { folder, name -> File(folder, localName(name)) }
         }
 
         fun apply(step: FileTransferReceiver.Step) {

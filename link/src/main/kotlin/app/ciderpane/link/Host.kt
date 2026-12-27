@@ -85,6 +85,9 @@ interface Stage {
 
     /** Starts showing. Blocks until it does, and throws, with words for the person, when it can't. */
     fun open(request: Message.Open, outlet: Outlet): Screen
+
+    /** A place for files from the viewer. Throws [FilesFailed] when there is none. */
+    fun receive(files: Message.Files): FileSink = throw FilesFailed("Files can't be sent there.")
 }
 
 /** The sharing end of the link: lets paired viewers in, one at a time, and others only ask to pair. */
@@ -177,6 +180,13 @@ class Host(
     /** Ends what is being shown now. The viewer stays paired. */
     fun disconnect() = visits.forEach { it.connection.end(Message.Notice(Message.Notice.STOPPED)) }
 
+    /** Sends files to the device that sees this screen now. See [FileMover.send]. */
+    fun send(files: List<FileToSend>, use: Message.Files.Use, progress: (Long) -> Unit = {}) {
+        val visit = synchronized(turn) { showing } ?: throw FilesFailed("No device is viewing this one now.")
+        if ("files" !in visit.abilities) throw FilesFailed("Update Ciderpane on ${visit.name} to send files to it.")
+        visit.files.send(files, use, progress)
+    }
+
     override fun close() {
         server.close()
         takesRequests = false
@@ -198,12 +208,17 @@ class Host(
         } finally {
             visits -= visit
             visit.stopShowing()
+            visit.files.close()
             connection.end()
         }
     }
 
     private inner class Visit(val connection: Connection) : Outlet {
-        private var name = ""
+        var name = ""
+            private set
+        var abilities = emptyList<String>()
+            private set
+        val files = FileMover(connection, stage::receive)
         private var screen: Screen? = null
 
         @Volatile
@@ -213,6 +228,7 @@ class Host(
         fun run() {
             val hello = connection.receive() as? Message.Hello ?: throw BadMessage("no hello")
             name = hello.name.filterNot(Char::isISOControl).trim().take(60).ifEmpty { "A device" }
+            abilities = hello.abilities
             val isKnown = connection.peer in guests
             connection.send(stage.hello().let { if (isKnown) it.copy(paired = true) else it.copy(paired = false, addresses = emptyList()) })
             if (!isKnown) {
@@ -248,7 +264,7 @@ class Host(
                 is Message.Action -> screen?.action(message.action)
                 is Message.Clipboard -> screen?.clipboard(message.text)
                 is Message.Ping -> if (!message.isAnswer) connection.send(message.copy(isAnswer = true))
-                else -> {}
+                else -> files.receive(message)
             }
         }
 

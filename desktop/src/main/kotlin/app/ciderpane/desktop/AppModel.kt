@@ -12,6 +12,7 @@ import app.ciderpane.core.PhonePairing
 import app.ciderpane.core.SecretBox
 import app.ciderpane.desktop.windows.ClipboardBridge
 import app.ciderpane.desktop.windows.DeviceFinder
+import app.ciderpane.desktop.windows.Explorer
 import app.ciderpane.link.Address
 import app.ciderpane.link.Identity
 import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.Connector
@@ -20,7 +21,11 @@ import java.util.Properties
 import org.jetbrains.skia.Image
 
 /** The choices that hold for every Mac. */
-class Settings(private val file: File) {
+class Settings(
+    private val file: File,
+    /** Where files from other devices go. */
+    val downloads: File = Explorer.downloads,
+) {
     private val values = Properties().apply { if (file.exists()) file.inputStream().use(::load) }
 
     var ctrlIsCommand by saved("ctrlIsCommand", true, String::toBooleanStrictOrNull)

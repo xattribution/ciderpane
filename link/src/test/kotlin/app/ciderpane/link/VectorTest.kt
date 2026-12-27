@@ -39,6 +39,7 @@ class VectorTest {
         is Message.Key -> buildJsonObject { put("usage", message.usage); put("down", message.isDown); put("modifiers", message.modifiers) }
         is Message.Text -> buildJsonObject { put("text", message.text) }
         is Message.Clipboard -> buildJsonObject { put("text", message.text) }
+        is Message.FilePart -> buildJsonObject { put("id", message.id); put("data", message.data.toHex()) }
         is Message.Ping -> buildJsonObject { put("answer", message.isAnswer); put("time", message.time) }
         Message.Close, Message.Keyframe -> JsonObject(emptyMap())
         else -> Json.parseToJsonElement(Wire.encode(message).decodeToString(5, Wire.encode(message).size)).jsonObject
@@ -56,10 +57,10 @@ class VectorTest {
             val said = fields(message)
             for ((key, value) in expected) if (key != "something") assertEquals(value, said[key], "$name: $key")
             // JSON may be written in another order, everything else is the same to the byte.
-            if (vector.getValue("hex") != JsonPrimitive(Wire.encode(message).toHex())) assertTrue(Wire.kindOf(message) in listOf(1, 2, 3, 4, 6, 15, 18), name)
+            if (vector.getValue("hex") != JsonPrimitive(Wire.encode(message).toHex())) assertTrue(Wire.kindOf(message) in listOf(1, 2, 3, 4, 6, 15, 18, 21, 23), name)
             assertEquals(said, fields(decode(Wire.encode(message).toHex())!!), name)
         }
-        assertEquals(17, seen.size, "a message without a vector")
+        assertEquals(20, seen.size, "a message without a vector")
         for (vector in all.getValue("skipped").jsonArray) assertNull(decode(vector.jsonObject.text("hex")))
         for (vector in all.getValue("bad").jsonArray) assertFailsWith<BadMessage>(vector.jsonObject.text("name")) { decode(vector.jsonObject.text("hex")) }
     }

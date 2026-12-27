@@ -50,8 +50,36 @@ class LinkTest {
             }
         }
 
+        val shelf = Shelf()
+        override fun receive(files: Message.Files) = shelf.take(files)
+
         fun next(): Any? = got.poll(3, TimeUnit.SECONDS)
     }
+
+    /** Keeps files that arrive in memory. */
+    private class Shelf {
+        val files = LinkedHashMap<String, java.io.ByteArrayOutputStream>()
+        val ends = LinkedBlockingQueue<String>()
+
+        @Volatile
+        var limit = Long.MAX_VALUE
+
+        fun take(files: Message.Files): FileSink {
+            if (files.size > limit) throw FilesFailed("The disk is full.")
+            return object : FileSink {
+                override fun next(file: Message.Files.File) = java.io.ByteArrayOutputStream().also { this@Shelf.files[file.name] = it }
+                override fun done() { ends += "done" }
+                override fun undo(why: Message.FilesEnd) {
+                    this@Shelf.files.clear()
+                    ends += "${why.result}"
+                }
+            }
+        }
+
+        fun end(): String? = ends.poll(5, TimeUnit.SECONDS)
+    }
+
+    private fun file(name: String, data: ByteArray, size: Long = data.size.toLong()) = FileToSend(name, size) { data.inputStream() }
 
     private val folder: File = Files.createTempDirectory("link").toFile()
     private val stage = FakeStage()
@@ -60,7 +88,7 @@ class LinkTest {
     private val notes = CopyOnWriteArrayList<String>()
     private val host = Host(phone, 0, guests, stage) { notes += it }.also { it.start() }
     private val pc = Identity.create()
-    private val me = Message.Hello(name = "Desk PC", kind = "pc")
+    private val me = Message.Hello(name = "Desk PC", kind = "pc", abilities = listOf("files"))
     private val here get() = listOf(Address("127.0.0.1", host.boundPort))
 
     @AfterTest
@@ -259,5 +287,88 @@ class LinkTest {
         assertTrue(!broken, "after a gap comes a keyframe")
         assertTrue(generateSequence { stage.got.poll() }.any { it == "keyframe" })
         assertNotNull(viewer)
+    }
+
+    /** What the screen of the viewer does all the time: it reads. */
+    private fun Viewer.reading(got: (Message) -> Unit = {}) = thread(isDaemon = true) {
+        runCatching { runBlocking { receiveEach(got) } }
+    }
+
+    @Test
+    fun `files go both ways, whole and with their folders, while pictures go on`() {
+        val viewer = connect(who = pc.also { guests.add(Guest(it.id, "Desk PC")) })
+        val here = Shelf()
+        viewer.files.receiver = here::take
+        val pictures = java.util.concurrent.atomic.AtomicInteger()
+        viewer.reading { if (it is Message.Picture) pictures.incrementAndGet() }
+        viewer.send(Message.Open())
+        stage.next()
+        val large = kotlin.random.Random(1).nextBytes(30_000_000)
+        val files = listOf(file("Trip/a.jpg", large), file("Trip/empty", ByteArray(0)), file("b.txt", "b".encodeToByteArray()))
+        val feeder = thread(isDaemon = true) {
+            repeat(60) {
+                stage.outlet!!.picture(System.nanoTime(), it % 20 == 0, ByteArray(50_000))
+                Thread.sleep(5)
+            }
+        }
+        var last = 0L
+        viewer.files.send(files, Message.Files.Use.Save) { last = it }
+        assertEquals(30_000_001, last)
+        host.send(files, Message.Files.Use.Paste)
+        feeder.join()
+        for (shelf in listOf(stage.shelf, here)) {
+            assertEquals("done", shelf.end())
+            assertEquals(files.map { it.name }, shelf.files.keys.toList())
+            assertTrue(large.contentEquals(shelf.files.getValue("Trip/a.jpg").toByteArray()))
+            assertEquals("b", shelf.files.getValue("b.txt").toString())
+        }
+        assertTrue(pictures.get() > 40, "$pictures pictures")
+    }
+
+    @Test
+    fun `files that don't arrive leave nothing, and say why`() {
+        val viewer = paired()
+        viewer.files.receiver = Shelf().also { it.limit = 0 }::take
+        viewer.reading()
+        viewer.send(Message.Open())
+        stage.next()
+        // No room.
+        stage.shelf.limit = 10
+        assertEquals("The disk is full.", assertFailsWith<FilesFailed> { viewer.files.send(listOf(file("a", ByteArray(100_000))), Message.Files.Use.Save) }.words)
+        assertEquals("The disk is full.", assertFailsWith<FilesFailed> { host.send(listOf(file("a", ByteArray(100))), Message.Files.Use.Save) }.words)
+        stage.shelf.limit = Long.MAX_VALUE
+        // One that is shorter than it said.
+        assertTrue("changed" in assertFailsWith<FilesFailed> { viewer.files.send(listOf(file("a", ByteArray(5), size = 9)), Message.Files.Use.Save) }.words)
+        assertEquals("Failed", stage.shelf.end())
+        // Stopped by the sender, and by the receiver.
+        val endless = FileToSend("a", 1L shl 40) { object : java.io.InputStream() {
+            override fun read() = 0
+            override fun read(data: ByteArray, at: Int, size: Int) = size
+        } }
+        val sent = java.util.concurrent.CompletableFuture<Throwable?>()
+        val sender = thread { sent.complete(runCatching { viewer.files.send(listOf(endless), Message.Files.Use.Save) }.exceptionOrNull()) }
+        Thread.sleep(200)
+        sender.interrupt()
+        assertTrue((sent.get(5, TimeUnit.SECONDS) as FilesFailed).isStopped)
+        assertEquals("Stopped", stage.shelf.end())
+        val again = java.util.concurrent.CompletableFuture<Throwable?>()
+        val here = Shelf()
+        var id = 0
+        viewer.files.receiver = { id = it.id; here.take(it) }
+        thread { again.complete(runCatching { host.send(listOf(endless), Message.Files.Use.Save) }.exceptionOrNull()) }
+        while (here.files.isEmpty()) Thread.sleep(5)
+        viewer.files.stopReceiving(id)
+        assertTrue((again.get(5, TimeUnit.SECONDS) as FilesFailed).isStopped)
+        assertEquals("Stopped", here.end())
+        // And the next one works.
+        viewer.files.send(listOf(file("a", ByteArray(5))), Message.Files.Use.Save)
+        assertEquals("done", stage.shelf.end())
+        // The connection goes in the middle.
+        val lost = java.util.concurrent.CompletableFuture<Throwable?>()
+        thread { lost.complete(runCatching { viewer.files.send(listOf(endless), Message.Files.Use.Save) }.exceptionOrNull()) }
+        Thread.sleep(200)
+        host.disconnect()
+        assertEquals("The connection was lost.", (lost.get(5, TimeUnit.SECONDS) as FilesFailed).words)
+        assertEquals("Failed", stage.shelf.end())
     }
 }

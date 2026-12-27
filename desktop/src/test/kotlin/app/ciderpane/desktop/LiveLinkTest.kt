@@ -36,7 +36,7 @@ class LiveLinkTest {
     private fun connect(demo: DemoMac, password: String = DemoMac.PASSWORD, addresses: List<Address> = listOf(Address("studio", 5900)), connector: Connector = demo.connector): MacSession {
         closing += demo::close
         val mac = Device(name = "Studio", addresses = addresses, username = DemoMac.USER)
-        val session = MacSession(mac, password, DisplayRequest(1000, 700, 1), Settings(folder.resolve("s")), LastPictures(folder, WindowsSecrets), connector, ClipboardBridge(clipboard, { clipboardChanges }), takesKeyboard = false, { notes += it }) { notes += "proved" }
+        val session = MacSession(mac, password, DisplayRequest(1000, 700, 1), Settings(folder.resolve("s"), folder.resolve("Downloads")), LastPictures(folder, WindowsSecrets), connector, ClipboardBridge(clipboard, { clipboardChanges }), takesKeyboard = false, { notes += it }) { notes += "proved" }
         progress = { "state ${session.state.value}, picture ${session.surface.size}, $demo" }
         closing.add(0) { session.close() }
         return session
@@ -96,6 +96,97 @@ class LiveLinkTest {
         clipboardChanges++
         Thread.sleep(700)
         assertEquals(1, demo.received.count { it is Received.Pasteboard }, "it must not echo back")
+    }
+
+    private fun file(name: String, size: Int) = folder.resolve("from/$name").apply { parentFile.mkdirs() }.also { it.writeBytes(ByteArray(size) { at -> (at * 7).toByte() }) }
+
+    private fun copyInExplorer(vararg files: java.io.File) {
+        clipboard.setContents(object : java.awt.datatransfer.Transferable {
+            override fun getTransferDataFlavors() = arrayOf(DataFlavor.javaFileListFlavor)
+            override fun isDataFlavorSupported(flavor: DataFlavor) = flavor == DataFlavor.javaFileListFlavor
+            override fun getTransferData(flavor: DataFlavor) = files.toList()
+        }, null)
+        clipboardChanges++
+    }
+
+    @Test
+    fun `files dropped on the picture go to the folder below`() {
+        val demo = DemoMac()
+        val session = connect(demo)
+        until("the picture") { session.surface.size != null && session.live.value != null }
+        val photo = file("photo é.jpg", 200_000)
+        val inside = file("project/src/main.c", 10)
+        session.dragOver(listOf(photo.name, "project"), 0.5f, 0.5f)
+        session.dragOver(listOf(photo.name, "project"), 0.6f, 0.5f)
+        session.drop(listOf(photo, folder.resolve("from/project")))
+        until("the files") { demo.disk.size == 2 }
+        assertTrue(photo.readBytes().contentEquals(demo.disk["/Users/tester/Desktop/photo é.jpg"]))
+        assertTrue(inside.readBytes().contentEquals(demo.disk["/Users/tester/Desktop/project/src/main.c"]))
+        assertEquals(listOf(photo.name, "project"), demo.received.filterIsInstance<Received.Drag>().first().names)
+        until("the word of it") { session.transfers.items.value.singleOrNull()?.text == "2 files are in Desktop on Studio" }
+
+        // Taken away again, nothing is dropped. The Mac says so by saying nothing.
+        session.dragOver(listOf("a"), 0.5f, 0.5f)
+        session.dragAway()
+        until("its end") { demo.received.filterIsInstance<Received.Drag>().last().names.isEmpty() }
+        until("the button up") { demo.received.filterIsInstance<Received.Pointer>().last().mask == 0 }
+    }
+
+    @Test
+    fun `files copied in Explorer are pasted into the Mac, and text still is as before`() {
+        val demo = DemoMac()
+        val session = connect(demo)
+        until("the picture") { session.surface.size != null && session.live.value != null }
+        fun paste() {
+            session.key(0xffeb, true)
+            session.key('v'.code, true)
+            session.key('v'.code, false)
+            session.key(0xffeb, false)
+        }
+        copyInExplorer(file("a.txt", 5))
+        session.movePointer(300, 300)
+        paste()
+        until("the file") { demo.disk.keys.singleOrNull() == "/Users/tester/Desktop/a.txt" }
+        assertTrue(demo.received.none { it is Received.Key && it.keysym == 'v'.code.toUInt() }, "the Mac has nothing to paste")
+        assertEquals(300 to 300, demo.received.filterIsInstance<Received.Pointer>().last().let { it.x to it.y })
+        demo.copy("newer")
+        until("the text on Windows") { clipboard.getData(DataFlavor.stringFlavor) == "newer" }
+        clipboardChanges++
+        paste()
+        until("the V") { demo.received.any { it is Received.Key && it.keysym == 'v'.code.toUInt() } }
+        assertEquals(1, demo.disk.size)
+    }
+
+    @Test
+    fun `a folder that can't be written to is said to the user`() {
+        val demo = DemoMac()
+        val session = connect(demo)
+        until("the picture") { session.surface.size != null && session.live.value != null }
+        demo.lock("/Users/tester/Desktop")
+        session.dragOver(listOf("a.txt"), 0.5f, 0.5f)
+        session.drop(listOf(file("a.txt", 5)))
+        until("why") { session.transfers.items.value.singleOrNull()?.let { !it.isMoving && "couldn't save" in it.text } == true }
+    }
+
+    @Test
+    fun `what is dragged on the Mac can be let go on this PC`() {
+        val demo = DemoMac()
+        val session = connect(demo)
+        until("the picture") { session.surface.size != null && session.live.value != null }
+        demo.disk["/Users/tester/Desktop/notes: 1.txt"] = "hello".encodeToByteArray()
+        demo.disk["/Users/tester/Desktop/trip/day 1/a.jpg"] = ByteArray(100_000) { 3 }
+        session.button(PointerButton.Primary, true, 100, 100)
+        until("the drag") { demo.drag("/Users/tester/Desktop/notes: 1.txt", "/Users/tester/Desktop/trip") }
+        until("word of it") { session.live.value!!.fileDrags.remote.value?.paths?.size == 2 }
+        session.takeDrag(110, 100)
+        val downloads = folder.resolve("Downloads")
+        until("the files") { session.transfers.items.value.singleOrNull()?.text == "2 files are in Downloads" }
+        assertEquals("hello", downloads.resolve("notes_ 1.txt").readText())
+        assertEquals(100_000L, downloads.resolve("trip/day 1/a.jpg").length())
+        assertEquals(setOf("notes_ 1.txt", "trip"), downloads.list()!!.toSet())
+        assertEquals(2, (clipboard.getData(DataFlavor.javaFileListFlavor) as List<*>).size)
+        assertTrue(session.live.value!!.fileDrags.remote.value == null)
+        until("the button up") { demo.received.filterIsInstance<Received.Pointer>().last().mask == 0 }
     }
 
     @Test

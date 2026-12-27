@@ -54,6 +54,14 @@ class DemoMac(consoleUser: String? = null, private val fixedPort: Int = 0) : Aut
     val sentPictures get() = media.sent
     val acknowledged get() = media.acknowledgements
 
+    /** The files on it, by path. */
+    val disk get() = server.transport.latest.disk
+
+    fun lock(folder: String) = server.transport.latest.lockedFolders.add(folder)
+
+    /** Whoever holds the mouse button starts dragging these files. False when nobody does. */
+    fun drag(vararg paths: String) = server.transport.latest.beginDrag(paths.toList(), ByteArray(0))
+
     /** Copies [text] on the Mac, as its user would. */
     fun copy(text: String) {
         val mac = server.transport.latest
