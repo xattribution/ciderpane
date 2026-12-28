@@ -1,24 +1,14 @@
 package app.ciderpane.android.ui
 
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -30,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +42,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,13 +51,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.contentType
@@ -80,10 +88,13 @@ import androidx.compose.ui.unit.sp
 import app.ciderpane.android.FoundMac
 import app.ciderpane.android.PhoneModel
 import app.ciderpane.android.findMacs
-import app.ciderpane.core.Icon
+import app.ciderpane.core.FramerateChoices
 import app.ciderpane.core.Device
+import app.ciderpane.core.Icon
 import app.ciderpane.core.Kind
 import app.ciderpane.link.Address
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 private sealed interface Page {
     data object Add : Page
@@ -201,10 +212,15 @@ internal fun Form(title: String, onBack: (() -> Unit)?, content: @Composable Col
 private fun LinkedFields(model: PhoneModel, device: Device, onDone: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(device.name) }
     val hosts = rememberSaveable(saver = listSaver({ it.toList() }, { it.toMutableStateList() })) { device.addresses.map { it.text(device.kind.usualPort) }.toMutableStateList() }
+    var mostFps by rememberSaveable { mutableStateOf(device.mostFps) }
     Field("Name", name, { name = it })
     Addresses(hosts, device.kind) {}
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Framerate", fontWeight = FontWeight.SemiBold)
+        Choice(FramerateChoices, mostFps) { mostFps = it }
+    }
     Button({
-        model.book.save(device.filledIn(name.ifBlank { device.name }, hosts, ""), null)
+        model.book.save(device.filledIn(name.ifBlank { device.name }, hosts, "").copy(mostFps = mostFps), null)
         onDone()
     }, Modifier.fillMaxWidth().ring(), contentPadding = PaddingValues(16.dp)) { Text("Save", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
 }
@@ -293,35 +309,67 @@ fun Field(
     onDone: (() -> Unit)? = null,
     note: String? = null,
     onRemove: (() -> Unit)? = null,
-) = OutlinedTextField(
-    value, onChange,
-    Modifier.fillMaxWidth().leavesWithRemote().semantics { if (contentType != null) this.contentType = contentType },
-    label = { Text(label) },
-    suffix = note?.let { { Text(it) } },
-    trailingIcon = onRemove?.let { { IconButton(it, Modifier.ring()) { IconImage(Icon.Close, Modifier.semantics { contentDescription = "Remove $label" }) } } },
-    singleLine = true,
-    shape = RoundedCornerShape(12.dp),
-    visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = type, imeAction = if (onDone != null) ImeAction.Go else ImeAction.Next, showKeyboardOnFocus = !LocalIsTv.current),
-    keyboardActions = KeyboardActions(onGo = { onDone?.invoke() }),
-    // A red outline would look like a mistake in the field.
-    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.onSurface, focusedLabelColor = MaterialTheme.colorScheme.onSurface),
-)
+    /** Typing in it is all there is to do, so the keyboard comes with it on a TV too. */
+    isAll: Boolean = false,
+) = KeyboardWhenAsked(isAll) { asked ->
+    OutlinedTextField(
+        value, onChange,
+        Modifier.fillMaxWidth().then(asked).semantics { if (contentType != null) this.contentType = contentType },
+        label = { Text(label) },
+        suffix = note?.let { { Text(it) } },
+        trailingIcon = onRemove?.let { { IconButton(it, Modifier.ring()) { IconImage(Icon.Close, Modifier.semantics { contentDescription = "Remove $label" }) } } },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        visualTransformation = if (type == KeyboardType.Password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = type, imeAction = if (onDone != null) ImeAction.Go else ImeAction.Next, showKeyboardOnFocus = !LocalIsTv.current),
+        keyboardActions = KeyboardActions(onGo = { onDone?.invoke() }),
+        // A red outline would look like a mistake in the field.
+        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = MaterialTheme.colorScheme.onSurface, focusedLabelColor = MaterialTheme.colorScheme.onSurface),
+    )
+}
 
-/** A remote's up and down go to the next field instead of moving in the text. Its middle button opens the keyboard. */
+/**
+ * A field for a remote: up and down go to the next one instead of moving in the text, and only the middle button or a tap
+ * opens the keyboard. Android would open it for each field on the way, over half the screen.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Modifier.leavesWithRemote(): Modifier {
-    if (!LocalIsTv.current) return this
+private fun KeyboardWhenAsked(isAll: Boolean, field: @Composable (Modifier) -> Unit) {
+    if (!LocalIsTv.current) return field(Modifier)
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    return onPreviewKeyEvent { event ->
-        val direction = when (event.key) {
-            Key.DirectionUp -> FocusDirection.Up
-            Key.DirectionDown -> FocusDirection.Down
-            Key.DirectionCenter -> null
-            else -> return@onPreviewKeyEvent false
+    var hasFocus by remember { mutableStateOf(false) }
+    var isAsked by remember { mutableStateOf(isAll) }
+    LaunchedEffect(isAsked, hasFocus) {
+        if (!isAsked || !hasFocus) return@LaunchedEffect
+        // The field is only being connected to it now.
+        delay(100)
+        keyboard?.show()
+    }
+    val waits = remember {
+        PlatformTextInputInterceptor { request, next ->
+            snapshotFlow { isAsked }.first { it }
+            next.startInputMethod(request)
         }
-        if (event.type == KeyEventType.KeyDown) if (direction != null) focus.moveFocus(direction) else keyboard?.show()
-        true
+    }
+    InterceptPlatformTextInput(waits) {
+        field(
+            Modifier
+                .onFocusChanged {
+                    if (hasFocus && !it.hasFocus) isAsked = false
+                    hasFocus = it.hasFocus
+                }
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) if (awaitPointerEvent(PointerEventPass.Initial).type == PointerEventType.Press) isAsked = true } }
+                .onPreviewKeyEvent { event ->
+                    val direction = when (event.key) {
+                        Key.DirectionUp -> FocusDirection.Up
+                        Key.DirectionDown -> FocusDirection.Down
+                        Key.DirectionCenter -> null
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    if (event.type == KeyEventType.KeyDown) if (direction != null) focus.moveFocus(direction) else if (isAsked) keyboard?.show() else isAsked = true
+                    true
+                },
+        )
     }
 }

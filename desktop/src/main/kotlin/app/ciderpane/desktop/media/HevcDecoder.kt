@@ -8,6 +8,7 @@ import org.bytedeco.ffmpeg.avcodec.AVPacket
 import org.bytedeco.ffmpeg.avutil.AVBufferRef
 import org.bytedeco.ffmpeg.avutil.AVDictionary
 import org.bytedeco.ffmpeg.avutil.AVFrame
+import org.bytedeco.ffmpeg.avutil.AVHWFramesContext
 import org.bytedeco.ffmpeg.global.avcodec.*
 import org.bytedeco.ffmpeg.global.avutil.*
 import org.bytedeco.javacpp.BytePointer
@@ -23,7 +24,7 @@ class HevcDecoder(
     private val useGraphicsCard: Boolean = true,
     private val log: (String) -> Unit = {},
 ) : PictureDecoder {
-    private class AccessUnit(val bytes: ByteArray, val timestamp: Long, val epoch: Int)
+    private class AccessUnit(val bytes: ByteArray, val timestamp: Long, val epoch: Int, val cameAt: Long, val size: Pair<Int, Int>)
 
     private val lock = Object()
     private val queue = ArrayDeque<AccessUnit>()
@@ -37,6 +38,11 @@ class HevcDecoder(
     private var device: AVBufferRef? = null
     private var hardwareFailures = 0
     private var shownAt = 0L
+    private var fetcher: PictureFetcher? = null
+
+    /** Set when that doesn't work here. */
+    @Volatile
+    private var fetchesItself = false
 
     /** Whether pictures come from the graphics card. Known once the first one is out. */
     @Volatile
@@ -57,12 +63,13 @@ class HevcDecoder(
         }
         if (waitingForKeyframe && !isKeyframe) return false
         // A backlog is only delay. Pictures build on each other, so none can be skipped: start at a keyframe.
-        if (queue.size >= MAX_QUEUED) {
+        val now = System.nanoTime()
+        if (queue.isNotEmpty() && now - queue.first().cameAt > LONGEST_WAIT_NS) {
             startOver()
             if (!isKeyframe) return false
         }
         waitingForKeyframe = false
-        queue += AccessUnit(annexB, rtpTimestamp, epoch)
+        queue += AccessUnit(annexB, rtpTimestamp, epoch, now, size)
         lock.notifyAll()
         true
     }
@@ -92,21 +99,24 @@ class HevcDecoder(
     private fun run() {
         val packet = av_packet_alloc()
         val decoded = av_frame_alloc()
-        // Reused for every picture, so its memory is allocated once for each size.
         val downloaded = av_frame_alloc()
         var openEpoch = -1
+        var openSize: Pair<Int, Int>? = null
         try {
             // Before there is a picture, because the first time takes a second. If it fails, it is tried again with one.
             var isUnused = runCatching { context = open() }.isSuccess
             while (true) {
                 val unit = next() ?: break
                 try {
-                    if (context == null || (unit.epoch != openEpoch && !isUnused)) {
+                    if (context == null || (unit.size != openSize && !isUnused)) {
                         free()
-                        av_frame_unref(downloaded)
                         context = open()
+                    } else if (unit.epoch != openEpoch && !isUnused) {
+                        // Much quicker than starting a new one, during which many pictures would come.
+                        avcodec_flush_buffers(context)
                     }
                     openEpoch = unit.epoch
+                    openSize = unit.size
                     isUnused = false
                     decodeOne(context!!, packet, decoded, downloaded, unit)
                 } catch (error: Throwable) {
@@ -117,6 +127,7 @@ class HevcDecoder(
                 }
             }
         } finally {
+            fetcher?.close()
             free()
             av_packet_free(packet)
             av_frame_free(decoded)
@@ -136,6 +147,8 @@ class HevcDecoder(
                 // FFmpeg's default choice of format takes this device whenever it fits the stream.
                 context.hw_device_ctx(av_buffer_ref(made))
                 context.thread_count(1)
+                // For those that are being fetched or wait for it.
+                context.extra_hw_frames(3)
             } else {
                 hardwareFailures = MAX_HARDWARE_FAILURES
             }
@@ -167,6 +180,20 @@ class HevcDecoder(
             try {
                 // A picture with a missing reference decodes to garbage without an error.
                 if (decoded.decode_error_flags() != 0) throw FfmpegException("picture", decoded.decode_error_flags())
+                isHardware = decoded.format() == AV_PIX_FMT_D3D11
+                val colors = when (decoded.colorspace()) {
+                    AVCOL_SPC_BT470BG, AVCOL_SPC_SMPTE170M -> VideoColors.Bt601
+                    else -> VideoColors.Bt709
+                }
+                val isFullRange = decoded.color_range() == AVCOL_RANGE_JPEG || decoded.format() == AV_PIX_FMT_YUVJ420P
+                if (isHardware && !fetchesItself) {
+                    val fetcher = fetcher ?: PictureFetcher(surface, events::decoded) { failure ->
+                        log("pictures come off the graphics card one after the other: $failure")
+                        fetchesItself = true
+                    }.also { fetcher = it }
+                    fetcher.fetch(decoded, colors, isFullRange)
+                    continue
+                }
                 // Getting it off the graphics card takes longer than decoding it. With a newer one waiting, that would only be delay.
                 val now = System.nanoTime()
                 if (now - shownAt < LONGEST_SKIP_NS && synchronized(lock) { queue.isNotEmpty() }) {
@@ -174,24 +201,34 @@ class HevcDecoder(
                     continue
                 }
                 shownAt = now
-                val inMemory = if (decoded.format() == AV_PIX_FMT_D3D11) {
-                    check("av_hwframe_transfer_data", av_hwframe_transfer_data(downloaded, decoded, 0))
-                    isHardware = true
-                    downloaded
-                } else {
-                    isHardware = false
-                    decoded
-                }
-                val colors = when (decoded.colorspace()) {
-                    AVCOL_SPC_BT470BG, AVCOL_SPC_SMPTE170M -> VideoColors.Bt601
-                    else -> VideoColors.Bt709
-                }
-                publish(inMemory, colors, isFullRange = decoded.color_range() == AVCOL_RANGE_JPEG || inMemory.format() == AV_PIX_FMT_YUVJ420P, decoded.width(), decoded.height())
+                if (isHardware) download(decoded, downloaded, colors, isFullRange) else publish(decoded, colors, isFullRange, decoded.width(), decoded.height())
                 events.decoded(decoded.pts())
             } finally {
                 av_frame_unref(decoded)
             }
         }
+    }
+
+    /** Straight from the graphics card to where it is drawn from: every copy of a large picture takes a millisecond or more. */
+    private fun download(from: AVFrame, to: AVFrame, colors: VideoColors, isFullRange: Boolean) = surface.Room(from.width(), from.height()).use { room ->
+        val kind = AVHWFramesContext(from.hw_frames_ctx().data()).sw_format()
+        // Its rows are longer than there is room for.
+        if (kind != AV_PIX_FMT_NV12) error("unexpected pixel format $kind")
+        try {
+            // FFmpeg only looks whether there is a buffer. The memory is the picture's own.
+            to.buf(0, av_buffer_alloc(1))
+            to.format(AV_PIX_FMT_NV12)
+            to.width(room.width)
+            to.height(room.height)
+            to.data(0, BytePointer(at(room.lumaAddress)))
+            to.data(1, BytePointer(at(room.chromaAddress)))
+            to.linesize(0, room.stride)
+            to.linesize(1, room.stride)
+            check("av_hwframe_transfer_data", av_hwframe_transfer_data(to, from, 0))
+        } finally {
+            av_frame_unref(to)
+        }
+        room.publish(isFullRange, colors)
     }
 
     private fun publish(frame: AVFrame, colors: VideoColors, isFullRange: Boolean, width: Int, height: Int) {
@@ -212,7 +249,8 @@ class HevcDecoder(
     }
 
     private companion object {
-        const val MAX_QUEUED = 8
+        /** The first picture of a size takes a tenth of a second. What came meanwhile is decoded in no time. */
+        const val LONGEST_WAIT_NS = 300_000_000L
         const val LONGEST_SKIP_NS = 30_000_000L
         const val MAX_HARDWARE_FAILURES = 2
     }

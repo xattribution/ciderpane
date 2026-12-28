@@ -43,7 +43,7 @@ class HevcRenderer(
     private val pendingUnits = ArrayDeque<AccessUnit>()
     private val freeInputs = ArrayDeque<Int>()
 
-    private class AccessUnit(val bytes: ByteArray, val rtpTimestamp: Long)
+    private class AccessUnit(val bytes: ByteArray, val rtpTimestamp: Long, val cameAt: Long)
 
     /** Set by [close], under [lock]: from then on nothing builds a decoder again. */
     private var closed = false
@@ -90,10 +90,11 @@ class HevcRenderer(
                 if (codec == null) return@synchronized false
             }
             waitingForKeyframe = false
-            pendingUnits.addLast(AccessUnit(annexB, rtpTimestamp))
+            val now = System.nanoTime()
+            pendingUnits.addLast(AccessUnit(annexB, rtpTimestamp, now))
             // Keep the queue short: a backlog only adds latency. Dropping inter pictures would break the
             // picture chain, so on a backlog wait for the next keyframe instead.
-            if (pendingUnits.size > MAX_QUEUED) {
+            if (now - pendingUnits.first().cameAt > LONGEST_WAIT_NS) {
                 pendingUnits.clear()
                 waitingForKeyframe = true
                 return@synchronized false
@@ -163,6 +164,8 @@ class HevcRenderer(
         if (names.isEmpty()) return IllegalStateException("This device has no HEVC decoder for ${width}x$height.")
         // Two failures in a row: maybe another decoder can do it, if only in software.
         val name = names[failures / TRIES_PER_DECODER % names.size]
+        // Asks the chip to run at full speed, not just fast enough for 30 pictures a second. Not every decoder takes it.
+        if (failures == 0) format.setInteger(MediaFormat.KEY_OPERATING_RATE, if ("qti" in name || "qcom" in name) Short.MAX_VALUE.toInt() else FULL_SPEED)
         var created: MediaCodec? = null
         return try {
             created = MediaCodec.createByCodecName(name)
@@ -246,7 +249,8 @@ class HevcRenderer(
         override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
             synchronized(lock) {
                 if (codec !== this@HevcRenderer.codec) return
-                runCatching { codec.releaseOutputBuffer(index, true) }
+                // With its time, so that Android leaves out one that a newer one overtakes before the screen shows it.
+                runCatching { codec.releaseOutputBuffer(index, System.nanoTime()) }
                 failures = 0
             }
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) onDecoded(info.presentationTimeUs)
@@ -266,7 +270,9 @@ class HevcRenderer(
     }
 
     companion object {
-        private const val MAX_QUEUED = 8
+        /** Starting a decoder takes a while, in which many pictures come. It gets through those quickly. */
+        private const val LONGEST_WAIT_NS = 300_000_000L
+        private const val FULL_SPEED = 120
         private const val MAX_FAILURES = 5
         private const val TRIES_PER_DECODER = 2
 

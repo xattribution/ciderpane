@@ -50,15 +50,19 @@ import kotlin.math.floor
 
 /** What the form adds: a Mac, or a device with Ciderpane on it, which tells itself what it is. */
 @Composable
-internal fun KindChoice(kind: Kind, onKind: (Kind) -> Unit) {
+internal fun KindChoice(kind: Kind, onKind: (Kind) -> Unit) = Choice(listOf(Kind.Mac to "Mac", Kind.Phone to "Phone, PC or TV"), if (kind.isLinked) Kind.Phone else Kind.Mac, onKind)
+
+/** One of a few, side by side. */
+@Composable
+internal fun <T> Choice(of: List<Pair<T, String>>, chosen: T, onChoose: (T) -> Unit) {
     val colors = LocalColors.current
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(Radius.control)).background(colors.fill).padding(3.dp)) {
-        listOf(Kind.Mac to "Mac", Kind.Phone to "Phone, PC or TV").forEach { (choice, name) ->
-            val isOn = choice.isLinked == kind.isLinked
+        of.forEach { (choice, name) ->
+            val isOn = choice == chosen
             val source = remember { MutableInteractionSource() }
             Box(
                 Modifier.weight(1f).height(32.dp).clip(RoundedCornerShape(Radius.control)).background(if (isOn) colors.accent else colors.fill)
-                    .focusRing(source).selectable(isOn, source, null, role = Role.Tab) { onKind(choice) },
+                    .focusRing(source).selectable(isOn, source, null, role = Role.Tab) { onChoose(choice) },
                 contentAlignment = Alignment.Center,
             ) { Text(name, Type.strong, if (isOn) colors.onAccent else colors.ink) }
         }

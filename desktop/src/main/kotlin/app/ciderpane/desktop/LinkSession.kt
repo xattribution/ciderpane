@@ -37,8 +37,8 @@ class LinkSession(
     private val link = DeviceLink(
         device, identity, thisPc(),
         request = { reach ->
-            if (device.kind == Kind.Pc) Message.Open(size = longestSide(), fps = framesPerSecond(144), mbps = if (reach == Reach.Local) 70 else 20, keyboard = true)
-            else Message.Open(fps = framesPerSecond(120), mbps = if (reach == Reach.Local) 24 else 10, keyboard = true)
+            if (device.kind == Kind.Pc) Message.Open(size = longestSide(), fps = device.fps(framesPerSecond(240)), mbps = if (reach == Reach.Local) 150 else 20, keyboard = true)
+            else Message.Open(fps = device.fps(framesPerSecond(240)), mbps = if (reach == Reach.Local) 60 else 10, keyboard = true)
         },
         decoder = { events -> HevcDecoder(events, surface, log = log) },
         speaker = speaker, find = find, onHello = onHello, log = log,

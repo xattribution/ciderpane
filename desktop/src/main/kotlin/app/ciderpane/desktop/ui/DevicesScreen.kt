@@ -49,6 +49,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import app.ciderpane.core.FramerateChoices
 import app.ciderpane.core.Device
 import app.ciderpane.core.Icon
 import app.ciderpane.core.Kind
@@ -212,6 +213,7 @@ private fun MacForm(
     var name by remember { mutableStateOf(editing?.name.orEmpty()) }
     val hosts = remember { (editing?.addresses?.map { it.text(usualPort) } ?: listOf("")).toMutableStateList() }
     var username by remember { mutableStateOf(editing?.username.orEmpty()) }
+    var mostFps by remember { mutableStateOf(editing?.mostFps) }
     var password by remember { mutableStateOf(savedPassword.orEmpty()) }
     var remembers by remember { mutableStateOf(editing == null || savedPassword != null) }
     val found by produceState<List<FoundDevice>?>(null, form) { value = if (form is Form.Add) find() else emptyList() }
@@ -226,7 +228,7 @@ private fun MacForm(
 
     fun connect() {
         if (!isComplete) return
-        val mac = (editing ?: Device(name = "", addresses = emptyList())).filledIn(name, hosts, username)
+        val mac = (editing ?: Device(name = "", addresses = emptyList())).filledIn(name, hosts, username).copy(mostFps = mostFps)
         if (isPhone) {
             model.book.save(mac, null)
             return onCancel()
@@ -252,6 +254,10 @@ private fun MacForm(
                 Addresses(hosts, usualPort, first, onChange = { if (editing == null) name = "" }, onEnter = ::connect)
                 if (editing != null) Field("Name", name, { name = it }, onEnter = ::connect)
                 if (!isPhone) Field("User name on the Mac", username, { username = it }, onEnter = ::connect)
+            }
+            if (isPhone) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Framerate", Type.small, colors.ink2)
+                Choice(FramerateChoices, mostFps) { mostFps = it }
             }
             if (!isPhone) Field("Password", password, { password = it }, isPassword = true, focus = first.takeIf { onlyPassword }, onEnter = ::connect)
             if (!isPhone) Checkbox("Remember password", remembers) { remembers = it }

@@ -11,7 +11,7 @@ import org.junit.Assume.assumeTrue
 
 /** This PC's own screen, captured, encoded and decoded again. Nothing of it is kept. */
 class CaptureTest {
-    private fun through(kind: EncoderKind, size: Int, fullColor: Boolean = false) {
+    private fun through(kind: EncoderKind, size: Int, fullColor: Boolean = false, isFast: Boolean = false) {
         val display = PcDisplay.all().first()
         assumeTrue(kind != EncoderKind.Nvidia || display.isNvidia)
         val decoded = AtomicInteger()
@@ -25,7 +25,7 @@ class CaptureTest {
             ScreenCapture(display, 60, size, kind.takesNv12).use { capture ->
                 assertEquals(ScreenCapture.scaled(display.area.width, display.area.height, size), capture.width to capture.height)
                 HevcDecoder(events, surface).use { decoder ->
-                    ScreenEncoder(kind, capture.frame, 60, 20, fullColor).use { encoder ->
+                    ScreenEncoder.open(kind, capture.frame, 60, 20, fullColor, isFast).use { encoder ->
                         var worst = 0L
                         var bytes = 0
                         for (turn in 0 until 40) {
@@ -37,7 +37,7 @@ class CaptureTest {
                             }
                             if (turn > 2) worst = maxOf(worst, System.nanoTime() - start)
                             if (turn == 25) assertTrue(encoder.limit(5) || kind != EncoderKind.Nvidia)
-                            capture.next()
+                            capture.next(17)
                         }
                         println("$kind at ${capture.width}x${capture.height}: worst ${worst / 1_000_000} ms, ${bytes / 1024} KB")
                     }
@@ -52,6 +52,7 @@ class CaptureTest {
 
     @Test fun `NVIDIA's encoder gives pictures that decode`() = through(EncoderKind.Nvidia, 0)
     @Test fun `also smaller ones`() = through(EncoderKind.Nvidia, 1920)
+    @Test fun `also the faster way`() = through(EncoderKind.Nvidia, 0, isFast = true)
     @Test fun `also in full color`() = through(EncoderKind.Nvidia, 1920, fullColor = true)
     @Test fun `Windows' encoder gives pictures that decode`() = through(EncoderKind.Windows, 1920)
     @Test fun `also through memory`() = through(EncoderKind.WindowsByMemory, 1280)

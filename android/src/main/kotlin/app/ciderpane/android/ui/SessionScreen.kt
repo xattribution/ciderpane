@@ -1,6 +1,7 @@
 package app.ciderpane.android.ui
 
 import android.app.Activity
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.WindowManager
@@ -92,6 +93,7 @@ import app.ciderpane.android.LinkSession
 import app.ciderpane.android.MacSession
 import app.ciderpane.android.Pointer
 import app.ciderpane.android.Session
+import app.ciderpane.android.ThisDevice
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.Icon
 import app.ciderpane.core.LinkState
@@ -162,7 +164,7 @@ fun SessionScreen(model: PhoneModel, session: Session) {
     val link = session as? LinkSession
     val displays = link?.displays?.collectAsState()?.value.orEmpty()
 
-    WholeScreen()
+    WholeScreen(model.here)
     // While a computer is on, a swipe from the edge is too easily made by a finger that moves the pointer, so only the button leaves.
     // On a phone or TV it is that one's own Back.
     BackHandler {
@@ -485,7 +487,10 @@ private fun Picture(model: PhoneModel, session: Session, isLive: Boolean, whole:
             factory = { context ->
                 SurfaceView(context).apply {
                     holder.addCallback(object : SurfaceHolder.Callback {
-                        override fun surfaceCreated(holder: SurfaceHolder) = session.setSurface(holder.surface)
+                        override fun surfaceCreated(holder: SurfaceHolder) {
+                            if (!model.here.isTv) runCatching { holder.surface.setFrameRate(model.here.framesPerSecond.toFloat(), Surface.FRAME_RATE_COMPATIBILITY_DEFAULT) }
+                            session.setSurface(holder.surface)
+                        }
                         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
                         override fun surfaceDestroyed(holder: SurfaceHolder) = session.setSurface(null)
                     })
@@ -533,7 +538,7 @@ private fun Picture(model: PhoneModel, session: Session, isLive: Boolean, whole:
 
 /** The other device has the whole screen, which stays on, for as long as this is shown. */
 @Composable
-private fun WholeScreen() {
+private fun WholeScreen(here: ThisDevice) {
     val view = LocalView.current
     DisposableEffect(Unit) {
         val window = (view.context as Activity).window
@@ -541,9 +546,12 @@ private fun WholeScreen() {
         bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         bars.hide(WindowInsetsCompat.Type.systemBars())
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Phones slow their screen down when nobody touches it, also while a picture moves on it.
+        if (!here.isTv) window.attributes = window.attributes.apply { preferredDisplayModeId = here.fastest()?.modeId ?: 0 }
         onDispose {
             bars.show(WindowInsetsCompat.Type.systemBars())
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (!here.isTv) window.attributes = window.attributes.apply { preferredDisplayModeId = 0 }
         }
     }
 }
@@ -566,7 +574,7 @@ private fun Status(model: PhoneModel, session: Session, state: LinkState) {
             var password by remember { mutableStateOf("") }
             Panel(
                 state.words,
-                field = if (!state.needsPassword) null else ({ Field("Password", password, { password = it }, KeyboardType.Password) { if (password.isNotEmpty()) model.retry(password) } }),
+                field = if (!state.needsPassword) null else ({ Field("Password", password, { password = it }, KeyboardType.Password, onDone = { if (password.isNotEmpty()) model.retry(password) }) }),
             ) {
                 TextButton(model::leave, Modifier.ring()) { Text("Close", color = MaterialTheme.colorScheme.onSurface) }
                 Button({ model.retry(password.takeIf { state.needsPassword }) }, (if (state.needsPassword) Modifier else Modifier.startsFocused()).ring(), enabled = !state.needsPassword || password.isNotEmpty()) { Text("Try again") }

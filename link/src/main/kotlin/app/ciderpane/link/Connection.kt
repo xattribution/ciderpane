@@ -44,6 +44,9 @@ class Connection private constructor(private val plain: Socket, private val secu
     private val pictures = ArrayDeque<Pair<Long, Message.Picture>>()
     private var needsKeyframe = false
 
+    /** Whether a picture still waits to be sent. */
+    val isBehind: Boolean get() = lock.withLock { pictures.isNotEmpty() }
+
     /** Files go out between the pictures, and never pile up here. */
     private val files = ArrayDeque<ByteArray>()
     private var wasPicture = false

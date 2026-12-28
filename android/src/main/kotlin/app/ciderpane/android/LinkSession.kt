@@ -44,9 +44,9 @@ class LinkSession(
     private val link = DeviceLink(
         device, identity, me,
         request = { reach ->
-            val mbps = if (device.kind == Kind.Pc) (if (reach == Reach.Local) 50 else 15) else if (reach == Reach.Local) 24 else 10
+            val mbps = if (device.kind == Kind.Pc) (if (reach == Reach.Local) 80 else 15) else if (reach == Reach.Local) 60 else 10
             val codecs = if (device.kind == Kind.Pc && HevcRenderer.supportsHevc444()) listOf("h265-444", "h265") else listOf("h265")
-            Message.Open(codecs = codecs, size = here.longestSide, fps = here.framesPerSecond, mbps = mbps, keyboard = hasKeyboard)
+            Message.Open(codecs = codecs, size = here.longestSide, fps = device.fps(here.framesPerSecond), mbps = mbps, keyboard = hasKeyboard)
         },
         decoder = ::decoder, speaker = sound, find = find, onHello = onHello, log = log,
     )

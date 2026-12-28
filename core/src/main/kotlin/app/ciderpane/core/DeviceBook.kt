@@ -55,13 +55,21 @@ data class Device(
     val key: String? = null,
     /** Where such a device last said it can be found, beside the [addresses] the user knows of. */
     val learned: List<Address> = emptyList(),
+    /** The most pictures a second that the user wants from it, or null for as many as there are. */
+    val mostFps: Int? = null,
 ) {
+    /** What to ask for on a screen that can show [most] pictures a second. */
+    fun fps(most: Int) = minOf(most, mostFps ?: most)
+
     /** This device as filled in on a form, with what was typed for its [addresses]. */
     fun filledIn(name: String, addresses: List<String>, username: String): Device {
         val read = addresses.mapNotNull { Address.parse(it, kind.usualPort) }
         return copy(name = name.trim().ifEmpty { read.firstOrNull()?.host.orEmpty() }, addresses = read.nearestFirst(), username = username.trim())
     }
 }
+
+/** What can be picked for [Device.mostFps]. */
+val FramerateChoices: List<Pair<Int?, String>> = listOf(null to "Highest", 60 to "60", 30 to "30")
 
 /** Encrypts secrets with a key that only this user on this device can use. */
 interface SecretBox {

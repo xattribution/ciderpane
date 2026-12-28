@@ -78,7 +78,8 @@
             android:exported="true"
             tools:ignore="ExportedContentProvider" />
 
-        <service android:name=".share.SharingService" android:exported="false" android:foregroundServiceType="specialUse|mediaProjection">
+        <!-- Android 11 takes a TV's sound for the microphone, and without that type only while the app is in front. -->
+        <service android:name=".share.SharingService" android:exported="false" android:foregroundServiceType="specialUse|mediaProjection|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Lets the user's own paired devices view and control this phone or TV, until they turn it off." />

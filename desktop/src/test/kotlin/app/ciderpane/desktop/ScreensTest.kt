@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.unit.Density
 import app.ciderpane.core.DisplayRequest
 import app.ciderpane.core.Kind
@@ -315,6 +316,31 @@ class ScreensTest {
         click(500, 545)
         typing.run(1500)
         typing.shoot("phone-pin")
+    }
+
+    @Test
+    fun `a phone, PC or TV shows as many pictures as it can, or as many as is picked`() {
+        val model = model()
+        val tv = model.book.addPaired(Device(kind = Kind.Tv, name = "Living Room TV", addresses = listOf(Address("192.168.1.20", 47665)), key = "tv"))
+        val page = Stage(1000, 760) { CiderpaneTheme(false) { DevicesScreen(model, { emptyList() }) { _, _ -> } } }.apply { run() }
+        fun named(name: String) = page.scene.semanticsOwners.flatMap { it.getAllSemanticsNodes(mergingEnabled = true) }.first { node ->
+            node.config.any { (key, value) -> key.name in listOf("Text", "ContentDescription") && name in value.toString() }
+        }
+        fun click(name: String) {
+            val at = named(name).boundsInRoot.center
+            for (type in listOf(PointerEventType.Move, PointerEventType.Press, PointerEventType.Release)) {
+                page.scene.sendPointerEvent(type, at, button = PointerButton.Primary.takeIf { type != PointerEventType.Move }, buttons = PointerButtons(isPrimaryPressed = type == PointerEventType.Press))
+            }
+            page.run(300)
+        }
+        click("Options for")
+        click("Edit")
+        page.shoot("device-edit")
+        click("60")
+        page.shoot("device-edit-60")
+        click("Save")
+        assertEquals(60, model.book.devices.value.single().mostFps)
+        assertEquals(tv.addresses, model.book.devices.value.single().addresses)
     }
 
     @Test

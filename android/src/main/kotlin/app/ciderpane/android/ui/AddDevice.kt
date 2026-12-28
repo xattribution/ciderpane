@@ -134,7 +134,7 @@ fun AddDevice(model: PhoneModel, onBack: (() -> Unit)?, onShare: () -> Unit, onO
 
     Pages(
         "Add a device", onBack,
-        header = { KindChoice(isMac) { isMac = it } },
+        header = { Choice(listOf(false to "Phone, PC or TV", true to "Mac"), isMac, startsFocused = true) { isMac = it } },
         first = {
             if (isMac) MacFields(model, null, false, onOpen)
             else CodeExchange(exchange, asksAtOnce = onBack != null, isBusy = pairing != null)
@@ -225,13 +225,14 @@ internal fun Pages(title: String, onBack: (() -> Unit)?, header: @Composable Col
     }
 }
 
+/** One of a few, side by side. */
 @Composable
-private fun KindChoice(isMac: Boolean, onChoose: (isMac: Boolean) -> Unit) {
+internal fun <T> Choice(of: List<Pair<T, String>>, chosen: T, startsFocused: Boolean = false, onChoose: (T) -> Unit) {
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf(false to "Phone, PC or TV", true to "Mac").forEach { (choice, name) ->
-            val isOn = choice == isMac
+        of.forEach { (choice, name) ->
+            val isOn = choice == chosen
             Box(
-                Modifier.weight(1f).height(44.dp).then(if (choice == isMac) Modifier.startsFocused() else Modifier).ring().clip(CircleShape)
+                Modifier.weight(1f).height(44.dp).then(if (isOn && startsFocused) Modifier.startsFocused() else Modifier).ring().clip(CircleShape)
                     .background(if (isOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
                     .selectable(isOn, role = Role.Tab) { onChoose(choice) },
                 contentAlignment = Alignment.Center,
@@ -333,7 +334,7 @@ private fun PairingSheet(pairing: DevicePairing, onClose: () -> Unit, onPaired: 
             is DevicePairing.State.NeedsPin -> {
                 LaunchedEffect(now.problem) { typed = "" }
                 SheetTitle(now.name)
-                Box(Modifier.startsFocused(always = true)) { Field("PIN of this ${now.kind.noun}", typed, { typed = it.onlyPin() }, KeyboardType.NumberPassword, onDone = ::enter) }
+                Box(Modifier.startsFocused(always = true)) { Field("PIN of this ${now.kind.noun}", typed, { typed = it.onlyPin() }, KeyboardType.NumberPassword, isAll = true, onDone = ::enter) }
                 now.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 Button(::enter, Modifier.fillMaxWidth().ring(), enabled = PinBook.isPin(typed) && !now.isChecking) { Text(if (now.isChecking) "Checking" else "Pair", fontWeight = FontWeight.SemiBold) }
             }
@@ -451,7 +452,7 @@ private fun TheirPin(host: Host, device: Host.Waiting, onClose: () -> Unit, onPa
     }
     Sheet(onClose) {
         SheetTitle(device.name)
-        Box(Modifier.startsFocused(always = true)) { Field("PIN of this ${Kind.of(device.kind).noun}", typed, { typed = it.onlyPin() }, KeyboardType.NumberPassword, onDone = ::pair) }
+        Box(Modifier.startsFocused(always = true)) { Field("PIN of this ${Kind.of(device.kind).noun}", typed, { typed = it.onlyPin() }, KeyboardType.NumberPassword, isAll = true, onDone = ::pair) }
         problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Button(::pair, Modifier.fillMaxWidth().ring(), enabled = PinBook.isPin(typed) && !isChecking) { Text(if (isChecking) "Checking" else "Pair", fontWeight = FontWeight.SemiBold) }
     }
@@ -488,7 +489,7 @@ fun ThisPin(model: PhoneModel) {
     Sheet({ isOpen = false }) {
         SheetTitle("PIN of this $noun")
         Text("Type it on another device to pair it with this $noun.")
-        Box(Modifier.startsFocused(always = true)) { Field("${PinBook.LENGTH.first} to ${PinBook.LENGTH.last} digits", typed, { typed = it.onlyPin() }, KeyboardType.Number, onDone = { if (isPin) save(typed) }) }
+        Box(Modifier.startsFocused(always = true)) { Field("${PinBook.LENGTH.first} to ${PinBook.LENGTH.last} digits", typed, { typed = it.onlyPin() }, KeyboardType.Number, isAll = true, onDone = { if (isPin) save(typed) }) }
         if (isPin && PinBook.isObvious(typed)) Text("This is one of the first that anyone would try.", color = MaterialTheme.colorScheme.error)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state != PinBook.State.Off) FilledTonalButton({ save(null) }, Modifier.weight(1f).ring()) { Text("Remove") }

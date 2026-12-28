@@ -16,7 +16,7 @@ import org.jetbrains.skia.Surface
 class HevcDecoderTest {
     private val colors = listOf(0xE02020, 0x20C040, 0x2050E0, 0xF0F0F0, 0x101010, 0x808080)
 
-    private fun checkColors(useGraphicsCard: Boolean) {
+    private fun checkColors(useGraphicsCard: Boolean, width: Int = 1280, height: Int = 720, pictures: Int = 3) {
         val done = LinkedBlockingQueue<Any>()
         val events = object : DecoderEvents {
             override fun decoded(rtpTimestamp: Long) { done += rtpTimestamp }
@@ -24,19 +24,19 @@ class HevcDecoderTest {
         }
         VideoSurface {}.use { surface ->
             HevcDecoder(events, surface, useGraphicsCard).use { decoder ->
-                TestVideo(1280, 720).use { video ->
-                    val band = 1280 / colors.size + 1
-                    repeat(3) { index ->
+                TestVideo(width, height).use { video ->
+                    val band = width / colors.size + 1
+                    repeat(pictures) { index ->
                         val unit = video.encode { x, _ -> colors[x / band] }
-                        assertTrue(decoder.decode(unit.bytes, 1000L + index, unit.isKeyframe, 1280, 720))
+                        assertTrue(decoder.decode(unit.bytes, 1000L + index, unit.isKeyframe, width, height))
                         assertEquals<Any?>(1000L + index, done.poll(5, TimeUnit.SECONDS))
                     }
                     println("graphics card: ${decoder.isHardware}")
-                    val target = Surface.makeRasterN32Premul(640, 360)
-                    assertTrue(surface.draw(target.canvas, Rect.makeWH(640f, 360f)))
+                    val target = Surface.makeRasterN32Premul(width / 2, height / 2)
+                    assertTrue(surface.draw(target.canvas, Rect.makeWH(width / 2f, height / 2f)))
                     val bitmap = Bitmap.makeFromImage(target.makeImageSnapshot())
                     colors.forEachIndexed { index, expected ->
-                        val seen = bitmap.getColor((index * band + band / 2) / 2, 180)
+                        val seen = bitmap.getColor((index * band + band / 2) / 2, height / 4)
                         for (shift in listOf(16, 8, 0)) {
                             val off = abs((seen shr shift and 255) - (expected shr shift and 255))
                             assertTrue(off <= 4, "band $index: expected ${expected.toString(16)}, saw ${seen.toUInt().toString(16)}")
@@ -49,6 +49,12 @@ class HevcDecoderTest {
 
     @Test
     fun `colors are right from the graphics card`() = checkColors(true)
+
+    /** What is written behind the end of a picture's memory brings the whole app down, but only sooner or later. */
+    @Test
+    fun `also when the rows don't end where memory likes them to`() {
+        for ((width, height) in listOf(1000 to 700, 1206 to 542, 642 to 358, 1920 to 1082)) checkColors(true, width, height, 60)
+    }
 
     @Test
     fun `colors are right from the processor`() = checkColors(false)

@@ -31,7 +31,7 @@ class ScrcpyScreen(
 ) : Screen {
     private val lock = Any()
     private var isClosed = false
-    private var mbps = request.mbps.coerceIn(LEAST_MBPS, 60)
+    private var mbps = request.mbps.coerceIn(LEAST_MBPS, 100)
     private lateinit var run: Run
     private var width = 0
     private var height = 0
@@ -65,7 +65,7 @@ class ScrcpyScreen(
             val sockets = helper.open(
                 arrayOf(
                     "log_level=info", "send_device_meta=false", "cleanup=true", "power_on=true", "keep_active=true", "clipboard_autosync=true",
-                    "display_id=${request.display}", "video_codec=h265", "max_size=${request.size.coerceIn(0, 4096)}", "max_fps=${request.fps.coerceIn(10, 120)}",
+                    "display_id=${request.display}", "video_codec=h265", "max_size=${request.size.coerceIn(0, 4096)}", "max_fps=${request.fps.coerceIn(10, 240)}",
                     "video_bit_rate=${mbps * 1_000_000}", "audio=$hasSound", "audio_codec=${if (OpusSound.isBuiltIn) "opus" else "raw"}", "audio_bit_rate=128000",
                 ).let { if (hasSound) it else it.filterNot { option -> option.startsWith("audio_") }.toTypedArray() },
             )

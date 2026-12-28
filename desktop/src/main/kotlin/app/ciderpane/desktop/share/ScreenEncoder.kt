@@ -44,7 +44,7 @@ internal enum class EncoderKind(val ffmpegName: String, val takesNv12: Boolean) 
     WindowsByMemory("hevc_mf", true),
 }
 
-internal class ScreenEncoder(val kind: EncoderKind, first: AVFrame, private val framesPerSecond: Int, private var mbps: Int, /** Every pixel with its own color, for viewers that can. */ fullColor: Boolean) : AutoCloseable {
+internal class ScreenEncoder private constructor(val kind: EncoderKind, first: AVFrame, private val framesPerSecond: Int, private var mbps: Int, /** Every pixel with its own color, for viewers that can. */ fullColor: Boolean, /** Takes more bits for the same picture, and less than half the time. */ isFast: Boolean) : AutoCloseable {
     private val context: AVCodecContext
     private val packet = av_packet_alloc()
     private val inMemory = av_frame_alloc()
@@ -64,20 +64,26 @@ internal class ScreenEncoder(val kind: EncoderKind, first: AVFrame, private val 
         context.framerate(av_make_q(framesPerSecond, 1))
         context.max_b_frames(0)
         limit()
-        val options = if (kind == EncoderKind.Nvidia) {
+        if (kind == EncoderKind.Nvidia) {
             context.gop_size(-1)
-            mapOf("preset" to "p4", "tune" to "ull", "rc" to "vbr", "cq" to "19", "multipass" to "qres", "spatial-aq" to "1", "zerolatency" to "1", "delay" to "0", "surfaces" to "4", "forced-idr" to "1") +
-                if (fullColor) mapOf("rgb_mode" to "yuv444", "profile" to "rext") else mapOf("rgb_mode" to "yuv420")
         } else {
             context.gop_size(1 shl 20)
             context.color_primaries(AVCOL_PRI_BT709)
             context.color_trc(AVCOL_TRC_BT709)
             context.colorspace(AVCOL_SPC_BT709)
             context.color_range(AVCOL_RANGE_MPEG)
+        }
+        val options = if (kind != EncoderKind.Nvidia) {
             mapOf("hw_encoding" to "1", "scenario" to "display_remoting", "rate_control" to "ld_vbr")
+        } else {
+            mapOf("tune" to "ull", "rc" to "vbr", "cq" to "19", "spatial-aq" to "1", "zerolatency" to "1", "delay" to "0", "surfaces" to "4", "forced-idr" to "1") +
+                (if (isFast) mapOf("preset" to "p1") else mapOf("preset" to "p4", "multipass" to "qres")) +
+                if (fullColor) mapOf("rgb_mode" to "yuv444", "profile" to "rext") else mapOf("rgb_mode" to "yuv420")
         }
         val dictionary = AVDictionary(null as Pointer?)
         options.forEach { (name, value) -> av_dict_set(dictionary, name, value, 0) }
+        // Cards with two encoders halve the picture between them.
+        if (kind == EncoderKind.Nvidia && hasTwo) av_dict_set(dictionary, "split_encode_mode", "2", 0)
         val opened = avcodec_open2(context, codec, dictionary)
         av_dict_free(dictionary)
         if (opened < 0) {
@@ -143,5 +149,19 @@ internal class ScreenEncoder(val kind: EncoderKind, first: AVFrame, private val 
         avcodec_free_context(context)
         av_packet_free(packet)
         av_frame_free(inMemory)
+    }
+
+    companion object {
+        /** Whether NVIDIA's encoder may use two at once. Cards that have only one refuse that. */
+        @Volatile
+        private var hasTwo = true
+
+        fun open(kind: EncoderKind, first: AVFrame, framesPerSecond: Int, mbps: Int, fullColor: Boolean, isFast: Boolean): ScreenEncoder {
+            if (kind == EncoderKind.Nvidia && hasTwo) {
+                runCatching { return ScreenEncoder(kind, first, framesPerSecond, mbps, fullColor, isFast) }
+                hasTwo = false
+            }
+            return ScreenEncoder(kind, first, framesPerSecond, mbps, fullColor, isFast)
+        }
     }
 }

@@ -32,6 +32,17 @@ class DeviceBookTest {
     }
 
     @Test
+    fun `as many pictures as the screen can show, unless the user picks fewer`() {
+        val book = DeviceBook(file, flip)
+        book.save(mac, null)
+        assertEquals(165, DeviceBook(file, flip).devices.value.single().fps(165))
+        book.save(mac.copy(mostFps = 60), null)
+        val picked = DeviceBook(file, flip).devices.value.single()
+        assertEquals(60, picked.fps(165))
+        assertEquals(50, picked.fps(50))
+    }
+
+    @Test
     fun `the password is never in the file`() {
         DeviceBook(file, flip).save(mac, "s3cret")
         assertFalse("s3cret" in file.readText())

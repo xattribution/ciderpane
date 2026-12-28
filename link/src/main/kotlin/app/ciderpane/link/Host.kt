@@ -82,6 +82,9 @@ interface Screen : Closeable {
 
 /** Where a [Screen] puts what it shows. */
 interface Outlet {
+    /** Whether a picture still waits for the network. One made now would only wait behind it. */
+    val isBehind: Boolean get() = false
+
     /** The pictures from here on have this size. Gives the stream's number. */
     fun stream(codec: String, width: Int, height: Int): Int
     fun picture(timeUs: Long, isKeyframe: Boolean, data: ByteArray)
@@ -507,6 +510,8 @@ class Host(
             connection.send(Message.Stream(stream + 1, codec, width, height))
             return ++stream
         }
+
+        override val isBehind get() = connection.isBehind
 
         override fun picture(timeUs: Long, isKeyframe: Boolean, data: ByteArray) =
             connection.send(Message.Picture(stream, sequence.incrementAndGet(), timeUs, isKeyframe, data))

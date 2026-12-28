@@ -95,7 +95,7 @@ class SharingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = notification(app.sharing.host.value?.viewer?.value?.name, app.sharing.state.value, setup.value)
-        // Android counts a service as one that records only once the person has said yes.
+        // Android counts a service as one that records only once the person has said yes. Before Android 14 it takes every type in the manifest.
         val sound = intent?.takeIf { it.action == SOUND }?.let { if (Build.VERSION.SDK_INT >= 33) it.getParcelableExtra(SOUND, Intent::class.java) else @Suppress("DEPRECATION") it.getParcelableExtra(SOUND) }
         if (Build.VERSION.SDK_INT >= 34) {
             val records = if (sound != null || app.sharing.sound.isReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0

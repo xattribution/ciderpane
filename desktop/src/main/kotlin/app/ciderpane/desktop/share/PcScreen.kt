@@ -36,7 +36,7 @@ internal class PcScreen(
     @Volatile
     private var isClosed = false
     private val wantsKeyframe = AtomicBoolean(true)
-    private val framesPerSecond = request.fps.coerceIn(10, 144)
+    private val framesPerSecond = request.fps.coerceIn(10, MOST_FPS)
     private val wanted = request.mbps.coerceIn(LEAST_MBPS, MOST_MBPS)
 
     @Volatile
@@ -44,6 +44,13 @@ internal class PcScreen(
 
     @Volatile
     private var lostAt = 0L
+
+    /** What the network was found to carry the last time that it was too much. */
+    @Volatile
+    private var ceiling = Int.MAX_VALUE
+
+    /** Whether the encoder has to be quick rather than thrifty to keep up with the screen. */
+    private var isFast = false
 
     /** Encoders that didn't work on this PC. */
     private val useless = HashSet<EncoderKind>()
@@ -118,8 +125,10 @@ internal class PcScreen(
         val kinds = EncoderKind.entries.filter { (it != EncoderKind.Nvidia || display.isNvidia) && it !in useless }
         val kind = kinds.firstOrNull() ?: throw NoEncoder()
         ScreenCapture(display, framesPerSecond, request.size, kind.takesNv12).use { capture ->
+            if (capture.width.toLong() * capture.height * framesPerSecond > FAST_FROM) isFast = true
+            fun encoder(limit: Int) = ScreenEncoder.open(kind, capture.frame, framesPerSecond, limit, fullColor, isFast)
             var encoder = try {
-                ScreenEncoder(kind, capture.frame, framesPerSecond, mbps, fullColor)
+                encoder(mbps)
             } catch (failure: Exception) {
                 return cannot(kind, failure)
             }
@@ -129,16 +138,26 @@ internal class PcScreen(
                 // Pictures of a screen that stands still get better for a moment.
                 var more = 0
                 var checkAt = System.nanoTime() + CHECK_NS
+                val settlingMs = maxOf(8, 1000 / framesPerSecond)
+                val pace = Pace(1_000_000_000L / framesPerSecond)
                 wantsKeyframe.set(true)
                 while (!isClosed) {
                     if (limit != mbps) {
                         limit = mbps
                         if (!encoder.limit(limit)) {
                             encoder.close()
-                            encoder = ScreenEncoder(kind, capture.frame, framesPerSecond, limit, fullColor)
+                            encoder = encoder(limit)
                             wantsKeyframe.set(true)
                         }
                     }
+                    pace.change(System.nanoTime())?.let { isBetter ->  if (isBetter) speedUp() else slowDown(pace.mbps) }
+                    if (outlet.isBehind) {
+                        // Left out before it is made, so that what goes out next is the newest and needs nothing that was lost.
+                        pace.holds(System.nanoTime())
+                        if (capture.next(1)) more = SETTLING
+                        continue
+                    }
+                    pace.goesOn(System.nanoTime())
                     val isWhole = wantsKeyframe.getAndSet(false)
                     if (isWhole) more = SETTLING
                     if (more > 0) {
@@ -151,10 +170,18 @@ internal class PcScreen(
                                     stream = outlet.stream(if (fullColor) FULL_COLOR else "h265", capture.width, capture.height)
                                     showing = Showing(display, stream, capture.width)
                                 }
+                                pace.sent(data.size)
                                 outlet.picture(timeUs, isKeyframe, data)
                             }
                         } catch (failure: Exception) {
                             if (first) return cannot(kind, failure) else throw failure
+                        }
+                        if (kind == EncoderKind.Nvidia && !isFast && pace.isEncoderLate(System.nanoTime() - timeUs * 1000)) {
+                            log("the encoder can't keep up with $framesPerSecond pictures a second, so it takes the faster way")
+                            isFast = true
+                            encoder.close()
+                            encoder = encoder(limit)
+                            wantsKeyframe.set(true)
                         }
                         if (first && stream != 0) {
                             then()
@@ -162,16 +189,11 @@ internal class PcScreen(
                             if (blocked != null) block(null)
                         }
                     }
-                    if (capture.next()) more = SETTLING
+                    if (capture.next(if (more > 0) settlingMs else IDLE_MS)) more = SETTLING
                     val now = System.nanoTime()
                     if (now > checkAt) {
                         checkAt = now + CHECK_NS
                         if (PcDisplay.all() != displays) return
-                        // Back up slowly after the network was too slow.
-                        if (mbps < wanted && now - lostAt > RECOVERY_NS) {
-                            lostAt = now
-                            mbps = minOf(wanted, mbps * 5 / 4 + 1)
-                        }
                     }
                 }
             } finally {
@@ -188,13 +210,26 @@ internal class PcScreen(
 
     override fun keyframe() = wantsKeyframe.set(true)
 
-    override fun fallingBehind() {
+    override fun fallingBehind() = slowDown()
+
+    private fun slowDown(/** What the network carries, if that is known. */ carries: Double = Double.MAX_VALUE) {
         val now = System.nanoTime()
         // Once for each time that it can't keep up: what is on its way was made before.
         if (now - lostAt < 1_000_000_000) return
         lostAt = now
-        mbps = maxOf(LEAST_MBPS, mbps * 6 / 10)
+        // A little less than that, so that what already waits gets through too.
+        val less = maxOf(LEAST_MBPS, minOf(mbps * 7 / 10, (carries * 0.8).toInt()))
+        if (less == mbps) return
+        mbps = less
+        ceiling = less * 9 / 8
         log("the network can't keep up: $mbps Mbps from now on")
+    }
+
+    private fun speedUp() {
+        val since = System.nanoTime() - lostAt
+        val more = minOf(wanted, mbps * 9 / 8 + 1)
+        // Every try to go beyond what was too much costs a moment of delay, so that is rare.
+        if (mbps < wanted && since > (if (more > ceiling) RETRY_NS else RECOVERY_NS)) mbps = more
     }
 
     // The pointer
@@ -264,11 +299,19 @@ internal class PcScreen(
         private const val ADMINISTRATOR = "Windows is asking for an administrator's permission. That can only be answered at the PC."
         private const val ADMINISTRATOR_APP = "A program that runs as administrator is in front. Windows keeps it out of reach from other devices."
         private const val LEAST_MBPS = 2
-        private const val MOST_MBPS = 150
+        private const val MOST_MBPS = 300
+        private const val MOST_FPS = 240
+
+        /** So many pixels a second are too many for the encoder's thrifty way. */
+        private const val FAST_FROM = 700_000_000L
+
+        /** How long to wait for a change before looking whether anything else is asked for. */
+        private const val IDLE_MS = 15
         private const val SETTLING = 10
         private const val MOST_FAILURES = 10
         private const val STARTING_SECONDS = 6L
         private const val CHECK_NS = 2_000_000_000L
-        private const val RECOVERY_NS = 10_000_000_000L
+        private const val RECOVERY_NS = 3_000_000_000L
+        private const val RETRY_NS = 15_000_000_000L
     }
 }

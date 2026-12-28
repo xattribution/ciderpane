@@ -19,6 +19,13 @@ import org.jetbrains.skia.RuntimeShaderBuilder
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skiko.Library
 
+/** What is at this address in native memory. */
+internal fun at(address: Long): Pointer = object : Pointer() {
+    init {
+        this.address = address
+    }
+}
+
 /** One plane of a decoded picture in native memory. */
 class Plane(val address: Long, val stride: Int)
 
@@ -52,6 +59,33 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
     val size: Pair<Int, Int>? get() = synchronized(lock) { picture?.let { it.width to it.height } }
 
     /**
+     * Memory for one 4:2:0 picture, with U and V side by side, that is drawn from right where it was written. The last row of
+     * each plane ends after its [lumaBytes] or [chromaBytes], and not after a whole [stride].
+     */
+    inner class Room(val width: Int, val height: Int) : AutoCloseable {
+        val chromaHeight = (height + 1) / 2
+        private val chromaWidth = ((width + 1) / 2 + 1) / 2
+
+        val lumaBytes = width
+        val chromaBytes = chromaWidth * 4
+
+        /** Of both planes. */
+        val stride = (maxOf(width, chromaWidth * 4) + 63) / 64 * 64
+        private val luma = room(ImageInfo(GRAY, width, height), stride)
+        private val chroma = room(ImageInfo(PAIRS, chromaWidth, chromaHeight), stride)
+        val lumaAddress = checkNotNull(luma.peekPixels()) { "the bitmap has no pixels" }.addr
+        val chromaAddress = checkNotNull(chroma.peekPixels()) { "the bitmap has no pixels" }.addr
+
+        /** Makes what was written the picture on screen. Nothing may be written after that. */
+        fun publish(isFullRange: Boolean, colors: VideoColors) = show(Picture(width, height, isFullRange, colors, listOf(luma, chroma).map { it.setImmutable(); Image.makeFromBitmap(it) }))
+
+        override fun close() {
+            luma.close()
+            chroma.close()
+        }
+    }
+
+    /**
      * Copies a 4:2:0 picture and makes it the one on screen. [chroma] is one plane of U and V side by
      * side, or one plane of each.
      */
@@ -63,6 +97,10 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
             listOf(copy(luma, width, height, GRAY)) +
                 if (chroma.size == 1) listOf(copy(chroma[0], (chromaWidth + 1) / 2, chromaHeight, PAIRS)) else chroma.map { copy(it, chromaWidth, chromaHeight, GRAY) },
         )
+        show(next)
+    }
+
+    private fun show(next: Picture) {
         synchronized(lock) {
             if (isClosed) return next.close()
             // What was already recorded for drawing keeps its own reference to the old picture.
@@ -111,8 +149,7 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
 
     private fun copy(plane: Plane, width: Int, height: Int, color: ColorInfo): Image {
         val info = ImageInfo(color, width, height)
-        return Bitmap().use { bitmap ->
-            check(bitmap.allocPixels(info, plane.stride)) { "no memory for a $width x $height picture" }
+        return room(info, plane.stride).use { bitmap ->
             val target = checkNotNull(bitmap.peekPixels()) { "the bitmap has no pixels" }
             // The last row may end right after its pixels.
             val bytes = plane.stride.toLong() * (height - 1) + info.minRowBytes
@@ -122,11 +159,7 @@ class VideoSurface(private val onNewPicture: () -> Unit) : AutoCloseable {
         }
     }
 
-    private fun at(address: Long): Pointer = object : Pointer() {
-        init {
-            this.address = address
-        }
-    }
+    private fun room(info: ImageInfo, stride: Int) = Bitmap().also { check(it.allocPixels(info, stride)) { "no memory for a ${info.width} x ${info.height} picture" } }
 
     private companion object {
         val LINEAR = FilterMipmap(FilterMode.LINEAR, MipmapMode.NONE)

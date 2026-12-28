@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.view.Display
 import app.ciderpane.link.Address
 import app.ciderpane.core.Kind
 import app.ciderpane.link.Reach
@@ -34,8 +35,19 @@ class ThisDevice(private val context: Context) {
     val longestSide: Int
         get() = display()?.supportedModes?.maxOfOrNull { maxOf(it.physicalWidth, it.physicalHeight) } ?: 1920
 
+    /** The most this screen can show the way it is set. A phone goes that fast when it is asked to; a TV would go dark to change. */
     val framesPerSecond: Int
-        get() = display()?.supportedModes?.maxOfOrNull { it.refreshRate.roundToInt() }?.coerceIn(60, 120) ?: 60
+        get() {
+            val now = display()?.mode ?: return 60
+            return (if (isTv) now else fastest() ?: now).refreshRate.roundToInt().coerceIn(if (isTv) 24 else 60, 240)
+        }
 
-    private fun display() = context.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)
+    /** The mode with the most pictures a second that has as many pixels as now. */
+    fun fastest(): Display.Mode? {
+        val display = display() ?: return null
+        val now = display.mode
+        return display.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxByOrNull { it.refreshRate } ?: now
+    }
+
+    private fun display() = context.getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
 }

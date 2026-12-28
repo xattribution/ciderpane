@@ -49,8 +49,10 @@ import org.junit.Assume.assumeTrue
 /**
  * A device to look at from an emulator, which reaches it at 10.0.2.2, with nothing private on its screen. It draws what it is told.
  * CIDERPANE_PRETEND says for how many seconds, and as what: `120 pc`, `120 phone`, `120 tv` or `120 all`. Its PIN is 4821.
+ * With CIDERPANE_PRETEND_SPEED a PC is a large screen that moves as often as it is asked to, to see how a device keeps up.
  */
 class PretendDevice {
+    private val isSpeed = System.getenv("CIDERPANE_PRETEND_SPEED") != null
     private val told = File(System.getenv("CIDERPANE_BUILD_DIR") ?: ".", "pretend.log")
 
     @Test
@@ -88,14 +90,15 @@ class PretendDevice {
             val (w, h) = when {
                 kind == "phone" -> 1080 to 2520
                 kind == "tv" -> 1920 to 1080
+                isSpeed -> 3840 to 1620
                 request.display == 2 -> 1920 to 1200
                 else -> 2560 to 1440
             }
-            return Drawn(kind, w, h, outlet)
+            return Drawn(kind, w, h, if (isSpeed) request.fps else 0, outlet)
         }
     }
 
-    private inner class Drawn(val kind: String, val width: Int, val height: Int, val outlet: Outlet) : Screen {
+    private inner class Drawn(val kind: String, val width: Int, val height: Int, /** Or 0 for a slow one that shows what it is told. */ val fps: Int, val outlet: Outlet) : Screen {
         private val wantsKeyframe = AtomicBoolean(true)
 
         @Volatile
@@ -153,12 +156,21 @@ class PretendDevice {
             val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
             val pixels = (image.raster.dataBuffer as DataBufferInt).data
             if (kind == "pc") outlet.send(Message.Cursor(stream, true, 0.3f, 0.4f, arrow()))
+            var dueAt = System.nanoTime()
+            var turn = 0
             while (!isOver) {
                 val timeUs = System.nanoTime() / 1000
-                image.createGraphics().also(::draw).dispose()
+                if (fps == 0 || turn == 0) image.createGraphics().also(::draw).dispose()
                 av_frame_make_writable(frame)
                 val row = frame.linesize(0) / 4
-                IntPointer(frame.data(0)).let { to -> for (y in 0 until height) to.position(y.toLong() * row).put(pixels, y * width, width) }
+                IntPointer(frame.data(0)).let { to ->
+                    val moving = if (fps == 0 || turn == 0) 0 until height else 1000 until 1400
+                    for (y in moving) {
+                        if (fps > 0) for (x in 0 until 1200) pixels[y * width + x] = if ((x + turn * 8) / 60 % 2 == 0) 0xE8E8E8 else (x * 200 / 1200) shl 16
+                        to.position(y.toLong() * row).put(pixels, y * width, width)
+                    }
+                }
+                turn++
                 frame.pts(timeUs)
                 frame.pict_type(if (wantsKeyframe.getAndSet(false)) AV_PICTURE_TYPE_I else AV_PICTURE_TYPE_NONE)
                 avcodec_send_frame(context, frame)
@@ -166,7 +178,13 @@ class PretendDevice {
                     outlet.picture(timeUs, packet.flags() and AV_PKT_FLAG_KEY != 0, ByteArray(packet.size()).also { packet.data().get(it) })
                     av_packet_unref(packet)
                 }
-                Thread.sleep(25)
+                if (fps == 0) {
+                    Thread.sleep(25)
+                } else {
+                    dueAt = maxOf(dueAt + 1_000_000_000L / fps, System.nanoTime() - 20_000_000)
+                    val wait = dueAt - System.nanoTime()
+                    if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
+                }
             }
             avcodec_free_context(context)
         }

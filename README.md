@@ -44,6 +44,10 @@ Windows shows its lock screen and its questions about administrator rights to no
 
 The window changes shape when a foldable is opened or closed. Protected video and some banking apps stay black. After the phone restarts, unlock it once by hand.
 
+### How fast it is
+
+The picture runs as fast as both screens and the network allow, up to 240 pictures a second between PCs. When the network gets slow, Ciderpane lowers the quality of the picture first. To use less of the network or battery, open Edit on a saved device and pick 60 or 30 under Framerate.
+
 ### An Android or Google TV
 
 The same app, made for the remote. A press of an arrow moves the pointer a few pixels, and holding it goes faster. OK clicks, holding OK right-clicks, and OK with an arrow drags. Back opens a bar with the rest: right-click, hold, scroll, arrow keys, the pointer's speed and zoom. Back again hides it completely.
