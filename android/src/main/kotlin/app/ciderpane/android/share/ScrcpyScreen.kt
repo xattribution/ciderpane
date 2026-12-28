@@ -51,7 +51,7 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
                 arrayOf(
                     "log_level=info", "send_device_meta=false", "cleanup=true", "power_on=true", "keep_active=true", "clipboard_autosync=true",
                     "display_id=${request.display}", "video_codec=h265", "max_size=${request.size.coerceIn(0, 4096)}", "max_fps=${request.fps.coerceIn(10, 120)}",
-                    "video_bit_rate=${mbps * 1_000_000}", "audio=${request.sound}", "audio_codec=opus", "audio_bit_rate=128000",
+                    "video_bit_rate=${mbps * 1_000_000}", "audio=${request.sound}", "audio_codec=${if (OpusSound.isBuiltIn) "opus" else "raw"}", "audio_bit_rate=128000",
                 ).let { if (request.sound) it else it.filterNot { option -> option.startsWith("audio_") }.toTypedArray() },
             )
             // The readers close theirs, so what ends them has its own.
@@ -128,10 +128,12 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
     private fun readAudio(input: DataInputStream) {
         val codec = input.readInt()
         if (codec == 0 || codec == 1) return log("this device gives no sound")
+        val opus = if (OpusSound.isBuiltIn) null else OpusSound(outlet::sound)
         while (true) {
             val head = input.readLong()
             val data = ByteArray(input.readInt()).also(input::readFully)
-            if (head and CONFIG == 0L) outlet.sound(head and TIME, data)
+            if (head and CONFIG != 0L) continue
+            if (opus != null) opus.take(head and TIME, data) else outlet.sound(head and TIME, data)
         }
     }
 

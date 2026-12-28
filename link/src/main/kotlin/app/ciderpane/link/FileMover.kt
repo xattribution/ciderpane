@@ -136,7 +136,7 @@ class FileMover internal constructor(
                     var left = file.size
                     while (left > 0 && !end.isDone) {
                         if (Thread.interrupted()) throw InterruptedException()
-                        val part = input.readNBytes(minOf(left, PART.toLong()).toInt())
+                        val part = input.readUpTo(minOf(left, PART.toLong()).toInt())
                         if (part.isEmpty()) throw FilesFailed("“${file.name.substringAfterLast('/')}” changed while it was being sent.")
                         connection.sendWithFiles(Message.FilePart(id, part))
                         left -= part.size
@@ -193,4 +193,12 @@ class FileMover internal constructor(
         const val PART = 32 shl 10
         const val ANSWER_MS = 60_000L
     }
+}
+
+/** The next [count] bytes, or fewer at the end. Android has its own readNBytes only since 13. */
+private fun InputStream.readUpTo(count: Int): ByteArray {
+    val bytes = ByteArray(count)
+    var size = 0
+    while (size < count) size += read(bytes, size, count - size).also { if (it < 0) return bytes.copyOf(size) }
+    return bytes
 }

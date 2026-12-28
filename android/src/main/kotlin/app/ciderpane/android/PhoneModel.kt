@@ -149,6 +149,7 @@ class PhoneModel(private val app: CiderpaneApp) {
     }
 
     fun onShown() {
+        sharing.resume()
         val session = session ?: return
         val ended = session.state.value as? LinkState.Ended
         if (ended?.needsPassword == true) return

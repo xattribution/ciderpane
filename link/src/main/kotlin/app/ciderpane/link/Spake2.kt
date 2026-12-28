@@ -91,7 +91,7 @@ class Spake2(private val isAlice: Boolean, private val ownName: ByteArray, priva
         private val ORDER: BigInteger = BigInteger.ONE.shiftLeft(252) + BigInteger("27742317777372353535851937790883648493")
         private val D: BigInteger = (BigInteger.valueOf(-121665) * BigInteger.valueOf(121666).modInverse(P)).mod(P)
         private val TWO_D: BigInteger = D.shiftLeft(1).mod(P)
-        private val ROOT_OF_MINUS_ONE: BigInteger = BigInteger.TWO.modPow((P - BigInteger.ONE).shiftRight(2), P)
+        private val ROOT_OF_MINUS_ONE: BigInteger = BigInteger.valueOf(2).modPow((P - BigInteger.ONE).shiftRight(2), P)
         private val BASE = Point.decode(ByteArray(32) { if (it == 0) 0x58 else 0x66 })!!
 
         /** BoringSSL's points: the first hash of the seed, hashed again and again, that is a point. Nobody knows their logarithm. */

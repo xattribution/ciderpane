@@ -1,0 +1,6 @@
+Concentus
+Copyright Logan Stromberg, Xiph.Org Foundation, Skype Limited and others, see LICENSE
+https://github.com/lostromb/concentus, BSD 3-clause
+
+The Android app uses its Java library, as published in io.github.jaredmdobson:concentus 1.0.2, unchanged,
+to encode sound on devices without an Opus encoder of their own.

@@ -101,6 +101,11 @@ class Sharing(private val app: CiderpaneApp) {
         SharingService.stop(app)
     }
 
+    /** Goes on with what was turned on. Android ends it for good when the app is stopped by force, until someone opens it. */
+    fun resume() {
+        if (isOn && _state.value == State.Off) turnOn()
+    }
+
     /** What [SharingService] does for as long as it runs. */
     @Synchronized
     fun run() {

@@ -237,6 +237,10 @@ fun SessionScreen(model: PhoneModel, session: Session) {
         remote?.letGo()
         if (isLive && !isBarOpen) keys.requestFocus()
     }
+    LaunchedEffect(isLive) {
+        // A TV's keyboard would stay from the page before, over the picture.
+        if (isTv && isLive) keys.close()
+    }
 }
 
 @Composable

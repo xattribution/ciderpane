@@ -20,8 +20,8 @@ android {
         minSdk = 30
         // 37 would ask for permission to reach Macs on this network.
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3.0"
+        versionCode = 5
+        versionName = "1.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -69,8 +69,22 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.concentus)
     testImplementation(libs.junit)
     androidTestImplementation(project(":ard-session", "testSupport"))
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+}
+
+/** What [OldestAndroidTest] looks at: the shared modules, and which Android has what. */
+val shared by configurations.creating { isTransitive = false }
+dependencies { for (module in listOf(":ard", ":ard-session", ":link", ":core")) shared(project(module)) }
+tasks.withType<Test>().configureEach {
+    val jars = files(shared)
+    val versions = androidComponents.sdkComponents.bootClasspath.map { it.first { jar -> jar.asFile.name == "android.jar" }.asFile.resolveSibling("data/api-versions.xml") }
+    inputs.files(jars)
+    doFirst {
+        systemProperty("ciderpane.shared", jars.asPath)
+        systemProperty("ciderpane.apiVersions", versions.get().path)
+    }
 }

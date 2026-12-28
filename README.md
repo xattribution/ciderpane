@@ -50,6 +50,8 @@ The same app, made for the remote. The arrows move a pointer or work as arrow ke
 
 **To share the TV's own screen, once:** choose "Share this TV" and follow the steps there. They turn on Network debugging, and the TV asks whether Ciderpane may use it. A phone then shows a remote below the TV's picture. Leave Network debugging on only in a network you trust: other devices there can ask for it too, and the TV asks you each time a new one does.
 
+NVIDIA's Shield sends its sound through processing of its own that Android 11 doesn't let anyone record, so its picture comes without sound. The TV keeps playing it.
+
 ## Download
 
 - [Windows installer](https://github.com/xattribution/ciderpane/releases/latest/download/Ciderpane-Setup.exe): Windows 10 or 11, 64-bit. It installs for you alone and needs no administrator.
@@ -88,6 +90,6 @@ If Windows complains about long paths, set `CIDERPANE_BUILD_DIR` to a short fold
 
 ## License
 
-[Apache 2.0](LICENSE). The protocol work is from Geppetto, which builds on Marionette, remotex and rootshell-vnc: see its [NOTICE](licenses/common/licenses/geppetto/NOTICE). The screen of a phone or TV is captured by [scrcpy](licenses/common/licenses/scrcpy/NOTICE), and pairing codes are drawn and read by [ZXing](licenses/common/licenses/zxing/NOTICE), both Apache 2.0. The Windows app also carries FFmpeg under the [LGPL](licenses/windows/licenses/ffmpeg/NOTICE).
+[Apache 2.0](LICENSE). The protocol work is from Geppetto, which builds on Marionette, remotex and rootshell-vnc: see its [NOTICE](licenses/common/licenses/geppetto/NOTICE). The screen of a phone or TV is captured by [scrcpy](licenses/common/licenses/scrcpy/NOTICE), and pairing codes are drawn and read by [ZXing](licenses/common/licenses/zxing/NOTICE), both Apache 2.0. On devices without an Opus encoder, sound is encoded by [Concentus](licenses/common/licenses/concentus/NOTICE), BSD. The Windows app also carries FFmpeg under the [LGPL](licenses/windows/licenses/ffmpeg/NOTICE).
 
 Ciderpane is not made or endorsed by Apple. Mac and macOS are trademarks of Apple Inc.

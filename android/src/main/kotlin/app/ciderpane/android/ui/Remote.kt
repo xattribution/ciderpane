@@ -60,6 +60,7 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
     private var direction by mutableStateOf(Offset.Zero)
     private val arrows = LinkedHashSet<Int>()
     private var actions: TouchActions? = null
+    private var density = 1f
 
     /** The keys that went down in here. Their ends belong here too. */
     private val mine = HashMap<Int, () -> Unit>()
@@ -72,7 +73,7 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
     @Composable
     fun Drive(actions: TouchActions) {
         this.actions = actions
-        val density = LocalDensity.current.density
+        density = LocalDensity.current.density
         LaunchedEffect(direction) {
             if (direction == Offset.Zero) {
                 heldSince = 0
@@ -138,6 +139,8 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
             actions?.press(PointerButton.Primary, true)
         }
         aim()
+        // Some remotes let go at once, before the pointer would have moved.
+        if (direction != Offset.Zero) actions?.glide(direction / direction.getDistance() * (STEP * density))
         mine[key] = {
             arrows -= key
             aim()
@@ -209,6 +212,9 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
         /** In dp for each second. */
         const val SLOWEST = 110f
         const val FASTEST = 950f
+
+        /** In dp, for each press. */
+        const val STEP = 6f
         const val LONG_MS = 500L
 
         /** In points, for each press. */

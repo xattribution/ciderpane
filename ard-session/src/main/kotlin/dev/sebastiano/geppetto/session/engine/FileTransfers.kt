@@ -264,7 +264,7 @@ class FileTransfers(
                             while (left > 0 && !answer.isResolved) {
                                 room(QUEUE_LIMIT)
                                 val want = minOf(left, buffer.size.toLong()).toInt()
-                                val read = input.readNBytes(buffer, 0, want)
+                                val read = input.readUpTo(buffer, want)
                                 if (read <= 0) throw FileTransferFailure.SourceChanged(source.name)
                                 send(id, Body.Data(buffer.copyOf(read)))
                                 left -= read
@@ -504,4 +504,11 @@ class FileTransfers(
         /** `drwxr-xr-x`. */
         private val FOLDER_MODE: UShort = "40755".toInt(8).toUShort()
     }
+}
+
+/** Fills [buffer] with [count] bytes, or fewer at the end, and says how many. Android has its own readNBytes only since 13. */
+private fun InputStream.readUpTo(buffer: ByteArray, count: Int): Int {
+    var size = 0
+    while (size < count) size += read(buffer, size, count - size).also { if (it < 0) return size }
+    return size
 }
