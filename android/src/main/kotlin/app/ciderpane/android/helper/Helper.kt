@@ -14,6 +14,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.util.Log
 import app.ciderpane.android.BuildConfig
+import app.ciderpane.android.share.SoundActivity
 import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.zip.ZipFile
@@ -147,6 +148,21 @@ object Helper {
             checkCaller()
             main.post { this@Helper.stop() }
         }
+
+        override fun keepSound(isKept: Boolean) {
+            checkCaller()
+            command("appops", "set", "--user", "$user", app, "PROJECT_MEDIA", if (isKept) "allow" else "default")
+        }
+
+        override fun fetchSound() {
+            checkCaller()
+            command("am", "start", "--user", "$user", "-f", "0x10010000", "-n", "$app/${SoundActivity::class.java.name}", "--ez", SoundActivity.QUIET, "true")
+        }
+
+        private fun command(vararg command: String) {
+            val said = ProcessBuilder(*command).redirectErrorStream(true).start().run { inputStream.bufferedReader().readText().also { waitFor() } }
+            if (said.isNotBlank()) Log.i(TAG, "${command[0]}: ${said.trim()}")
+        }
     }
 
     private fun start(options: Array<String>): Array<ParcelFileDescriptor> {
@@ -158,6 +174,8 @@ object Helper {
         jar.setReadOnly()
         val waiting = LocalServerSocket(name)
         val sockets = ArrayList<LocalSocket>()
+        val hasSound = "audio=true" in options
+        val count = if (hasSound) 3 else 2
         val said = StringBuffer()
         val server = ProcessBuilder("app_process", "/", "com.genymobile.scrcpy.Server", SCRCPY, "scid=%08x".format(id), *options)
             .redirectErrorStream(true).apply { environment()["CLASSPATH"] = jar.path }.start()
@@ -183,13 +201,13 @@ object Helper {
             }
         }
         try {
-            while (sockets.size < 3) {
+            while (sockets.size < count) {
                 val socket = waiting.accept()
                 if (!server.isAlive) throw IllegalStateException("scrcpy didn't start: $said")
                 if (socket.peerCredentials.uid != Process.myUid() || socket.peerCredentials.pid == Process.myPid()) socket.close() else sockets += socket
             }
-            if ("audio=true" in options) thread(name = "volume") { runCatching(::captureAtFullVolume).onFailure { Log.i(TAG, "volume: $it") } }
-            return Array(3) { ParcelFileDescriptor.dup(sockets[it].fileDescriptor) }
+            if (hasSound) thread(name = "volume") { runCatching(::captureAtFullVolume).onFailure { Log.i(TAG, "volume: $it") } }
+            return Array(count) { ParcelFileDescriptor.dup(sockets[it].fileDescriptor) }
         } catch (failure: Exception) {
             server.destroy()
             throw failure

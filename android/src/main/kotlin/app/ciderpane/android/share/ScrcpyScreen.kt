@@ -21,7 +21,14 @@ import kotlin.concurrent.thread
  * This phone's screen, through scrcpy. Everything about scrcpy 5.2's own way of talking stays in here:
  * it changes from version to version, and no viewer ever sees it.
  */
-class ScrcpyScreen(private val helper: IHelper, private val request: Message.Open, private val outlet: Outlet, private val log: (String) -> Unit) : Screen {
+class ScrcpyScreen(
+    private val helper: IHelper,
+    private val request: Message.Open,
+    private val outlet: Outlet,
+    /** A TV's sound, where that is allowed. scrcpy can't hear it on all of them. */
+    ownSound: OwnSound?,
+    private val log: (String) -> Unit,
+) : Screen {
     private val lock = Any()
     private var isClosed = false
     private var mbps = request.mbps.coerceIn(LEAST_MBPS, 60)
@@ -35,8 +42,16 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
     private val keyboard = HidKeyboard()
     private var lastClipboard: String? = null
 
+    private val ownSound = if (request.sound) ownSound?.listen(outlet::sound) else null
+    private val hasSound = request.sound && this.ownSound == null
+
     init {
-        synchronized(lock) { run = Run() }
+        try {
+            synchronized(lock) { run = Run() }
+        } catch (failure: Exception) {
+            this.ownSound?.close()
+            throw failure
+        }
     }
 
     /** One start of scrcpy. */
@@ -51,15 +66,16 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
                 arrayOf(
                     "log_level=info", "send_device_meta=false", "cleanup=true", "power_on=true", "keep_active=true", "clipboard_autosync=true",
                     "display_id=${request.display}", "video_codec=h265", "max_size=${request.size.coerceIn(0, 4096)}", "max_fps=${request.fps.coerceIn(10, 120)}",
-                    "video_bit_rate=${mbps * 1_000_000}", "audio=${request.sound}", "audio_codec=${if (OpusSound.isBuiltIn) "opus" else "raw"}", "audio_bit_rate=128000",
-                ).let { if (request.sound) it else it.filterNot { option -> option.startsWith("audio_") }.toTypedArray() },
+                    "video_bit_rate=${mbps * 1_000_000}", "audio=$hasSound", "audio_codec=${if (OpusSound.isBuiltIn) "opus" else "raw"}", "audio_bit_rate=128000",
+                ).let { if (hasSound) it else it.filterNot { option -> option.startsWith("audio_") }.toTypedArray() },
             )
             // The readers close theirs, so what ends them has its own.
             this.sockets = Array(sockets.size) { sockets[it].dup() }
-            val (video, audio, control) = sockets
+            val video = sockets.first()
+            val control = sockets.last()
             output = DataOutputStream(ParcelFileDescriptor.AutoCloseOutputStream(control.dup()).buffered())
             thread(name = "scrcpy video", isDaemon = true) { read(video, ::readVideo) { ended(this) } }
-            thread(name = "scrcpy audio", isDaemon = true) { read(audio, ::readAudio) {} }
+            if (hasSound) thread(name = "scrcpy audio", isDaemon = true) { read(sockets[1], ::readAudio) {} }
             thread(name = "scrcpy messages", isDaemon = true) { read(control, ::readMessages) {} }
             if (request.keyboard) send { keyboard.plugIn(this) }
         }
@@ -340,6 +356,7 @@ class ScrcpyScreen(private val helper: IHelper, private val request: Message.Ope
         fingers.keys.toList().forEach { lift(it) }
         if (keyboard.isPluggedIn) run.send { keyboard.write(this, ByteArray(8)) }
         isClosed = true
+        ownSound?.close()
         run.close(endsScrcpy = true)
     }
 

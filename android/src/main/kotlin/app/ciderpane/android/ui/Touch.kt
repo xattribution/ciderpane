@@ -31,6 +31,9 @@ interface TouchActions {
     /** Moves the pointer by exactly this much of the screen. */
     fun glide(delta: Offset)
 
+    /** Moves the pointer by exactly this many points of the other device's screen, however large it is shown. */
+    fun step(delta: Offset)
+
     /** Puts the pointer at this place. */
     fun moveTo(position: Offset)
 

@@ -345,8 +345,13 @@ class ScreensTest {
         list.run(300)
         list.shoot("share-dark")
         // Whoever scans it can see this PC.
-        val image = list.scene.render(System.nanoTime()).use(Bitmap::makeFromImage)
-        val code = PairingCode.read(CodePicture.read(ByteArray(1000 * 900) { at -> image.getColor(at % 1000, at / 1000).let { (it shr 8 and 0xFF).toByte() } }, 1000, 900)!!)!!
+        fun code(): String? {
+            val image = list.scene.render(System.nanoTime()).use(Bitmap::makeFromImage)
+            return CodePicture.read(ByteArray(1000 * 900) { at -> image.getColor(at % 1000, at / 1000).let { (it shr 8 and 0xFF).toByte() } }, 1000, 900)
+        }
+        var seen = code()
+        list.run(3000) { seen = seen ?: code(); seen != null }
+        val code = PairingCode.read(seen!!)!!
         val scanned = kotlinx.coroutines.runBlocking {
             app.ciderpane.core.pairByCode(code, listOf(app.ciderpane.core.DevicePlace(listOf(Address("127.0.0.1", model.sharing.host.value!!.boundPort)), null)), Identity.create(), Message.Hello(name = "Pixel", kind = "phone"))
         }

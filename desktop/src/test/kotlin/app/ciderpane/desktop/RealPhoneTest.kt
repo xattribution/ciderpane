@@ -263,6 +263,27 @@ class RealPhoneTest {
         assertTrue(kotlin.math.abs(pitch(0) - 440) < 4 && kotlin.math.abs(pitch(1) - 880) < 4)
     }
 
+    @Test
+    fun `is seen without its sound`() {
+        session.close()
+        var hasSound = false
+        val pictures = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            val viewer = app.ciderpane.link.Viewer.connect(listOf(Address("127.0.0.1", PORT)), identity, LinkSession.thisPc(), phoneKey())
+            var count = 0
+            viewer.send(Message.Open(fps = 60, mbps = 10, sound = false, keyboard = true))
+            kotlinx.coroutines.withTimeoutOrNull(6_000) {
+                viewer.receiveEach { message ->
+                    if (message is Message.Picture) count++
+                    if (message is Message.Sound) hasSound = true
+                }
+            }
+            viewer.close()
+            count
+        }
+        assertTrue(pictures > 0, "no picture")
+        assertTrue(!hasSound)
+    }
+
     /** A connection to the phone that the test can cut, or let go silent as when Wi-Fi is lost. */
     private class Line(private val to: Int) : AutoCloseable {
         private val door = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())

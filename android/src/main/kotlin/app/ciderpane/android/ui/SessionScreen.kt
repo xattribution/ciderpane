@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Button
@@ -48,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,7 +143,17 @@ fun SessionScreen(model: PhoneModel, session: Session) {
     val view = LocalView.current
     val keys = remember { KeyCatcher(view.context) }
     var isBarOpen by remember { mutableStateOf(false) }
-    val remote = remember(session) { if (isTv) Remote(session) { isBarOpen = true } else null }
+    // What the keys do shows once by itself, and later when it is asked for.
+    var isGuideOpen by remember(session) { mutableStateOf(isTv && session.hasPointer && !model.knowsRemote) }
+    val remote = remember(session) {
+        if (!isTv) return@remember null
+        Remote(session, { model.pointerSpeed }, {
+            if (isGuideOpen) {
+                isGuideOpen = false
+                model.knowsRemote = true
+            }
+        }) { isBarOpen = true }
+    }
     // The bar has the keys while it is open.
     keys.typist = typist.takeIf { !isBarOpen }
     keys.remote = remote?.takeIf { !isBarOpen }?.let { it::take }
@@ -173,11 +185,24 @@ fun SessionScreen(model: PhoneModel, session: Session) {
         if (displays.size > 1) add(Deed(Icon.Displays, "Next screen") { link?.nextDisplay() })
         add(Deed(Icon.Keyboard, if (isKeyboardOpen) "Close the keyboard" else "Keyboard", closesBar = true) { if (isKeyboardOpen) keys.close() else keys.open() })
         if (remote != null) {
-            add(Deed(if (remote.isPointing) Icon.Arrows else Icon.Mouse, if (remote.isPointing) "Use arrows" else "Use pointer", closesBar = true) { remote.isPointing = !remote.isPointing })
+            if (session.hasPointer) add(Deed(Icon.Help, "Keys", closesBar = true) { isGuideOpen = true })
         } else if (session.hasPointer) {
             add(Deed(if (model.isTouchDirect) Icon.Finger else Icon.Trackpad, if (model.isTouchDirect) "Touch works directly" else "Touch works as a trackpad") { model.isTouchDirect = !model.isTouchDirect })
         }
         add(Deed(if (model.isMuted) Icon.Muted else Icon.Sound, if (model.isMuted) "Unmute" else "Mute") { model.isMuted = !model.isMuted })
+    }
+
+    // What a remote with only arrows, OK and Back can't do by itself.
+    val moves = if (remote == null) emptyList() else buildList {
+        if (session.hasPointer) add(Deed(Icon.RightClick, "Right-click", closesBar = true) { remote.rightClick() })
+        if (remote.isPointing) add(Deed(Icon.Finger, if (remote.isHolding) "Let go" else "Hold", closesBar = true) { remote.hold(!remote.isHolding) })
+        if (remote.use != ArrowUse.Scroll) add(Deed(Icon.Scroll, "Scroll", closesBar = true) { remote.useFor(ArrowUse.Scroll) })
+        if (remote.use != ArrowUse.Pointer) add(Deed(Icon.Mouse, "Use pointer", closesBar = true) { remote.useFor(ArrowUse.Pointer) })
+        if (remote.use != ArrowUse.Arrows) add(Deed(Icon.Arrows, "Use arrows", closesBar = true) { remote.useFor(ArrowUse.Arrows) })
+        if (remote.isPointing) {
+            add(Deed(Icon.Speed, "${model.pointerSpeed} speed") { model.pointerSpeed = model.pointerSpeed.next })
+            add(Deed(Icon.Zoom, "Zoom ${remote.zoom.toString().removeSuffix(".0")}×") { remote.zoomFurther() })
+        }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(WindowInsets.displayCutout)) {
@@ -230,11 +255,17 @@ fun SessionScreen(model: PhoneModel, session: Session) {
                 }
                 if (isKeyboardOpen && !isTv) ExtraKeysRow(typist)
             }
-            if (isTv && isBarOpen && isLive) TvBar(buttons + others + close) { isBarOpen = false }
+            if (remote != null && isLive) {
+                if (isBarOpen) TvBar(listOf(buttons + moves, others + close)) { isBarOpen = false }
+                else if (isGuideOpen) KeyGuide()
+                else if (remote.isHolding) Hint(Icon.Finger, "Holding. OK lets go")
+                else if (remote.use == ArrowUse.Scroll) Hint(Icon.Scroll, "Scrolling. OK stops")
+            }
         }
     }
     LaunchedEffect(isLive, isBarOpen) {
         remote?.letGo()
+        if (!isLive) remote?.hold(false)
         if (isLive && !isBarOpen) keys.requestFocus()
     }
     LaunchedEffect(isLive) {
@@ -246,32 +277,72 @@ fun SessionScreen(model: PhoneModel, session: Session) {
 @Composable
 private fun BarButton(deed: Deed) = IconButton(deed.run, Modifier.semantics { contentDescription = deed.name }) { IconImage(deed.icon, color = Color.White) }
 
-/** What the remote's Back button brings up on a TV. */
+/** What the remote's Back button brings up on a TV, and takes away again. */
 @Composable
-private fun TvBar(deeds: List<Deed>, onClose: () -> Unit) {
+private fun TvBar(rows: List<List<Deed>>, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize().padding(bottom = 32.dp), contentAlignment = Alignment.BottomCenter) {
-        Row(
+        Column(
             // Past its ends there is only the picture, which would take the remote.
             Modifier.focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
                 .clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            deeds.forEachIndexed { index, deed ->
-                var isFocused by remember { mutableStateOf(false) }
-                val ink = if (isFocused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                Column(
-                    Modifier.width(104.dp).then(if (index == 0) Modifier.startsFocused() else Modifier).onFocusChanged { isFocused = it.isFocused }
-                        .clip(RoundedCornerShape(16.dp)).background(if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
-                        .clickable(role = Role.Button) {
-                            if (deed.closesBar) onClose()
-                            deed.run()
-                        }.padding(vertical = 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    IconImage(deed.icon, color = ink)
-                    Text(deed.name, color = ink, fontSize = 13.sp, maxLines = 1)
+            rows.filter { it.isNotEmpty() }.forEachIndexed { row, deeds ->
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { deeds.forEachIndexed { index, deed -> TvBarButton(deed, isFirst = row == 0 && index == 0, onClose) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvBarButton(deed: Deed, isFirst: Boolean, onClose: () -> Unit) {
+    var isFocused by remember { mutableStateOf(false) }
+    val ink = if (isFocused) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+    Column(
+        Modifier.width(108.dp).then(if (isFirst) Modifier.startsFocused() else Modifier).onFocusChanged { isFocused = it.isFocused }
+            .clip(RoundedCornerShape(16.dp)).background(if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface)
+            .clickable(role = Role.Button) {
+                if (deed.closesBar) onClose()
+                deed.run()
+            }.padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        IconImage(deed.icon, color = ink)
+        Text(deed.name, color = ink, fontSize = 13.sp, maxLines = 1)
+    }
+}
+
+/** What each key of the remote does to a computer. Any key takes it away. */
+@Composable
+private fun KeyGuide() {
+    Box(Modifier.fillMaxSize().padding(bottom = 32.dp), contentAlignment = Alignment.BottomCenter) {
+        Row(
+            Modifier.clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 28.dp, vertical = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            for ((key, does) in listOf("Arrows" to "Move", "OK" to "Click", "Hold OK" to "Right-click", "OK + arrows" to "Drag", "Back" to "More controls")) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        key, Modifier.clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    )
+                    Text(does, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, maxLines = 1)
                 }
             }
+        }
+    }
+}
+
+/** What the arrows do now, while that isn't the usual. */
+@Composable
+private fun Hint(icon: Icon, text: String) {
+    Box(Modifier.fillMaxSize().padding(bottom = 32.dp), contentAlignment = Alignment.BottomCenter) {
+        Row(
+            Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.surface).padding(horizontal = 18.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconImage(icon, color = MaterialTheme.colorScheme.onSurface)
+            Text(text, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, maxLines = 1)
         }
     }
 }
@@ -323,7 +394,8 @@ private fun Picture(model: PhoneModel, session: Session, isLive: Boolean, whole:
     var viewport by remember(session) { mutableStateOf(Viewport(1f, 1f, 1f, 1280f, 800f)) }
     // In the picture's own pixels.
     var pointer by remember(session) { mutableStateOf(Offset(200f, 200f)) }
-    val margin = with(density) { 40.dp.toPx() }
+    // Enlarged on a TV, there is always something to see around the pointer.
+    val margin by rememberUpdatedState(if (remote != null && remote.zoom > 1f) minOf(whole.width, whole.height) * 0.3f else with(density) { 40.dp.toPx() })
 
     LaunchedEffect(whole, visible, size) {
         val old = viewport
@@ -332,6 +404,11 @@ private fun Picture(model: PhoneModel, session: Session, isLive: Boolean, whole:
             .let { if (old.pictureWidth == size.width.toFloat()) it.copy() else it.copy(zoom = 1f) }
             .revealing(pointer.x, pointer.y, margin)
         pointer = Offset(pointer.x.coerceIn(0f, size.width - 1f), pointer.y.coerceIn(0f, size.height - 1f))
+    }
+
+    if (remote != null) LaunchedEffect(remote.zoom, whole, visible, size) {
+        // Into the pointer, so that what it points at stays in sight.
+        viewport = viewport.zoomedBy(remote.zoom / viewport.zoom, viewport.toScreenX(pointer.x), viewport.toScreenY(pointer.y)).revealing(pointer.x, pointer.y, margin)
     }
 
     val cursor by produceState(Pointer(), session) { session.pointer.collect { value = it } }
@@ -343,6 +420,7 @@ private fun Picture(model: PhoneModel, session: Session, isLive: Boolean, whole:
             private var lastMove = 0L
 
             private fun put(at: Offset) {
+                if (at.x.isNaN() || at.y.isNaN()) return
                 pointer = Offset(at.x.coerceIn(0f, viewport.pictureWidth - 1), at.y.coerceIn(0f, viewport.pictureHeight - 1))
                 session.movePointer(pointer.x, pointer.y)
             }
@@ -358,6 +436,11 @@ private fun Picture(model: PhoneModel, session: Session, isLive: Boolean, whole:
 
             override fun glide(delta: Offset) {
                 put(pointer + delta / viewport.scale)
+                viewport = viewport.revealing(pointer.x, pointer.y, margin)
+            }
+
+            override fun step(delta: Offset) {
+                put(pointer + delta * session.pixelsPerPoint(size.width))
                 viewport = viewport.revealing(pointer.x, pointer.y, margin)
             }
 

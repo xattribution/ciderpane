@@ -38,6 +38,13 @@ class CiderpaneApp : Application() {
     var connector: Connector = Connector.direct
 }
 
+/** The same three as in the Apple apps. */
+enum class PointerSpeed(val factor: Float) {
+    Slow(0.5f), Standard(1f), Fast(1.75f);
+
+    val next get() = entries[(ordinal + 1) % entries.size]
+}
+
 /** Lives as long as the app's process, so that nothing that happens to the screen ends a session. */
 class PhoneModel(private val app: CiderpaneApp) {
     val sharing get() = app.sharing
@@ -60,6 +67,26 @@ class PhoneModel(private val app: CiderpaneApp) {
         set(value) {
             isTouchDirectState = value
             settings.edit { putBoolean("direct", value) }
+        }
+
+    private var pointerSpeedState by mutableStateOf(PointerSpeed.entries.find { it.name == settings.getString("pointer speed", null) } ?: PointerSpeed.Standard)
+
+    /** How fast a remote or a finger moves another device's pointer. */
+    var pointerSpeed
+        get() = pointerSpeedState
+        set(value) {
+            pointerSpeedState = value
+            settings.edit { putString("pointer speed", value.name) }
+        }
+
+    private var knowsRemoteState by mutableStateOf(settings.getBoolean("knows remote", false))
+
+    /** Whether what the remote's keys do was shown. */
+    var knowsRemote
+        get() = knowsRemoteState
+        set(value) {
+            knowsRemoteState = value
+            settings.edit { putBoolean("knows remote", value) }
         }
 
     private var isMutedState by mutableStateOf(settings.getBoolean("muted", false))

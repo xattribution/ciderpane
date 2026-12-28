@@ -38,6 +38,7 @@ class TouchTest {
     private val actions = object : TouchActions {
         override fun nudge(delta: Offset) { moved += delta }
         override fun glide(delta: Offset) { moved += delta }
+        override fun step(delta: Offset) { moved += delta }
         override fun moveTo(position: Offset) { asked += "at" }
         override fun click(button: PointerButton) { asked += "click $button" }
         override fun press(button: PointerButton, down: Boolean) { asked += if (down) "down $button" else "up $button" }

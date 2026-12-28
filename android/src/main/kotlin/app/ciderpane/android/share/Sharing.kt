@@ -2,6 +2,7 @@ package app.ciderpane.android.share
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
@@ -74,6 +75,9 @@ class Sharing(private val app: CiderpaneApp) {
     private val adb by lazy { Adb(identity("debugging", Adb::newIdentity)) }
     val guests = GuestBook(File(folder, "viewers.json"))
 
+    /** What this device plays, where the helper can't hear it. Only TVs need it. */
+    val sound = OwnSound(app, ::log)
+
     /** What to type on a computer to pair it with this phone from there. */
     val pin = PinBook(File(folder, "pin"), KeystoreSecrets::seal, KeystoreSecrets::open)
 
@@ -117,7 +121,9 @@ class Sharing(private val app: CiderpaneApp) {
                 val helper = helper()
                 if (helper != null) {
                     _state.value = State.Ready
+                    val fetching = if (here.isTv) launch { fetchSound(helper) } else null
                     HelperProvider.helper.first { it != helper }
+                    fetching?.cancel()
                     log("the helper has ended")
                     _state.value = State.Starting
                     continue
@@ -129,6 +135,26 @@ class Sharing(private val app: CiderpaneApp) {
         }
     }
 
+    /** After a restart, gets the sound that the person has allowed. That needs the app in front for a moment, so not while something plays. */
+    private suspend fun fetchSound(helper: IHelper) {
+        repeat(FETCHES) {
+            while (!sound.isOn.value || sound.isReady || !sound.isKept() || sound.isPlaying) delay(RETRY_MS)
+            runCatching { helper.fetchSound() }.onFailure { log("couldn't fetch the sound: $it") }
+            delay(RETRY_MS)
+        }
+    }
+
+    /** The person said yes to Android. The helper keeps that, for the next start. */
+    fun soundAllowed(data: Intent) {
+        sound.allowed(data)
+        if (sound.isReady) scope.launch { runCatching { HelperProvider.helper.value?.keepSound(true) }.onFailure { log("the yes isn't kept: $it") } }
+    }
+
+    fun turnSoundOff() {
+        sound.turnOff()
+        scope.launch { runCatching { HelperProvider.helper.value?.keepSound(false) } }
+    }
+
     @Synchronized
     fun stop() {
         running?.cancel()
@@ -137,6 +163,7 @@ class Sharing(private val app: CiderpaneApp) {
         announcement = null
         _host.value?.close()
         _host.value = null
+        sound.release()
         runCatching { HelperProvider.helper.value?.stop() }
         _state.value = State.Off
     }
@@ -279,7 +306,7 @@ class Sharing(private val app: CiderpaneApp) {
                 if (isSetUp()) "The ${here.noun} needs Wi-Fi once to start sharing again." else "Finish “Share this ${here.noun}” in Ciderpane on the ${here.noun}.",
             )
             return try {
-                ScrcpyScreen(helper, request, outlet, ::log)
+                ScrcpyScreen(helper, request, outlet, if (here.isTv) sound else null, ::log)
             } catch (failure: Exception) {
                 log("scrcpy didn't start: $failure")
                 throw IOException("The ${here.noun} couldn't start sharing its screen.")
@@ -315,6 +342,7 @@ class Sharing(private val app: CiderpaneApp) {
         /** Where a TV's debugging listens. */
         private const val NETWORK_DEBUGGING = 5555
         private const val RETRY_MS = 5_000L
+        private const val FETCHES = 3
         private const val LONG_RETRY_MS = 60_000L
         private const val START_MS = 15_000L
         private const val HELPER_MS = 10_000L

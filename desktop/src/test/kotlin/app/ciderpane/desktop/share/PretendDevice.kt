@@ -58,7 +58,7 @@ class PretendDevice {
         val (seconds, kind) = (System.getenv("CIDERPANE_PRETEND") ?: "").split(' ').takeIf { it.size == 2 } ?: return assumeTrue(false)
         val folder = kotlin.io.path.createTempDirectory("ciderpane").toFile()
         told.writeText("")
-        val hosts = mapOf("pc" to 47665, "phone" to 47666, "tv" to 47667).filterKeys { it == kind || kind == "all" }.map { (kind, port) ->
+        val hosts = mapOf("pc" to 47675, "phone" to 47676, "tv" to 47677).filterKeys { it == kind || kind == "all" }.map { (kind, port) ->
             val pin = PinBook(File(folder, "pin-$kind"), { it }, { it }).also { it.set("4821") }
             Host(Identity.create(), port, GuestBook(File(folder, "guests-$kind")), Pretend(kind), pin, kind, InetAddress.getLoopbackAddress()) { say(it) }.also { it.start() }
         }

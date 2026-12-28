@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.ciderpane.android.LinkSession
+import app.ciderpane.android.PointerSpeed
 import app.ciderpane.android.Session
 import app.ciderpane.core.Icon
 import app.ciderpane.core.Kind
@@ -48,16 +49,54 @@ import dev.sebastiano.geppetto.session.engine.HighPerformanceSession.PointerButt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** What the arrows of a TV's remote do. */
+enum class ArrowUse { Pointer, Arrows, Scroll }
+
 /**
  * Uses another device with a TV's remote. Its arrows move a pointer, and faster the longer they are held. OK clicks, holding
  * it opens the menu, and holding it while moving drags. Or the arrows are the other device's own arrows, which suits a TV.
+ *
+ * Many remotes have only arrows, OK and Back, so everything can also be reached from the bar that Back opens.
  */
-class Remote(private val session: Session, private val onBack: () -> Unit) {
+class Remote(private val session: Session, private val speed: () -> PointerSpeed, private val onKey: () -> Unit, private val onBack: () -> Unit) {
     private val kind = session.device.kind
-    var isPointing by mutableStateOf(kind != Kind.Tv)
+    var use by mutableStateOf(if (kind == Kind.Tv) ArrowUse.Arrows else ArrowUse.Pointer)
+    val isPointing get() = use != ArrowUse.Arrows
+
+    /** How much larger than usual the picture is, around the pointer. */
+    var zoom by mutableStateOf(1f)
+        private set
+
+    fun zoomFurther() {
+        zoom = ZOOMS[(ZOOMS.indexOf(zoom) + 1) % ZOOMS.size]
+    }
+
+    /** The button stays down, for dragging without holding OK, until [hold] or OK lets it go. */
+    var isHolding by mutableStateOf(false)
+        private set
+
+    /** Also ends whatever the bar began before. */
+    fun useFor(next: ArrowUse) {
+        hold(false)
+        use = next
+    }
+
+    fun hold(isDown: Boolean) {
+        if (isDown == isHolding) return
+        isHolding = isDown
+        actions?.press(PointerButton.Primary, isDown)
+    }
+
+    fun rightClick() {
+        hold(false)
+        actions?.click(PointerButton.Secondary)
+    }
 
     /** Which way the pointer goes for as long as an arrow is held. */
     private var direction by mutableStateOf(Offset.Zero)
+
+    /** Which way it scrolls for as long as a key is held: up is more than zero. */
+    private var scrolling by mutableStateOf(Offset.Zero)
     private val arrows = LinkedHashSet<Int>()
     private var actions: TouchActions? = null
     private var density = 1f
@@ -75,7 +114,9 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
         this.actions = actions
         density = LocalDensity.current.density
         LaunchedEffect(direction) {
-            if (direction == Offset.Zero) {
+            // The key can go up before this ends, so it keeps the way it began with.
+            val way = direction
+            if (way == Offset.Zero) {
                 heldSince = 0
                 return@LaunchedEffect
             }
@@ -83,15 +124,31 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
             if (heldSince == 0L) heldSince = last
             while (true) {
                 val now = withFrameNanos { it }
-                val held = (now - heldSince) / 1e9f
-                val speed = if (held < 0.18f) SLOWEST else (SLOWEST + (FASTEST - SLOWEST) * ((held - 0.18f) / 1.2f).coerceAtMost(1f))
-                actions.glide(direction / direction.getDistance() * (speed * density * (now - last) / 1e9f))
+                actions.glide(way / way.getDistance() * (glideSpeed((now - heldSince) / 1e9f) * speed().factor * density * (now - last) / 1e9f))
+                last = now
+            }
+        }
+        LaunchedEffect(scrolling) {
+            val way = scrolling
+            if (way == Offset.Zero) return@LaunchedEffect
+            var last = withFrameNanos { it }
+            val start = last
+            while (true) {
+                val now = withFrameNanos { it }
+                val points = scrollSpeed((now - start) / 1e9f) * (now - last) / 1e9f
+                if (points > 0) session.scroll(way.x * points, way.y * points)
                 last = now
             }
         }
     }
 
     private var heldSince = 0L
+
+    private fun scroll(key: Int, way: Offset) {
+        session.scroll(way.x * SCROLL_STEP, way.y * SCROLL_STEP)
+        scrolling = way
+        mine[key] = { if (scrolling == way) scrolling = Offset.Zero }
+    }
 
     /** Nothing stays pressed, as when the bar opens. */
     fun letGo() {
@@ -107,6 +164,7 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
             return true
         }
         if (event.action != KeyEvent.ACTION_DOWN) return false
+        if (event.repeatCount == 0) onKey()
         if (event.keyCode == KeyEvent.KEYCODE_BACK) {
             if (event.repeatCount == 0) mine[event.keyCode] = onBack
             return true
@@ -115,18 +173,28 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
         val isFirst = event.repeatCount == 0
         when (event.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT ->
-                if (isPointing) { if (isFirst) steer(event.keyCode) } else arrow(event.keyCode, isFirst)
+                when (use) {
+                    ArrowUse.Pointer -> if (isFirst) steer(event.keyCode)
+                    ArrowUse.Arrows -> arrow(event.keyCode, isFirst)
+                    ArrowUse.Scroll -> if (isFirst) scroll(event.keyCode, way(event.keyCode))
+                }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER ->
-                if (!isPointing) arrow(event.keyCode, isFirst) else if (session.hasPointer) click(event, isFirst) else if (isFirst) {
+                if (isHolding || use == ArrowUse.Scroll) {
+                    // OK ends what the bar began, and does nothing else.
+                    if (isFirst) {
+                        if (isHolding) hold(false) else use = ArrowUse.Pointer
+                        mine[event.keyCode] = {}
+                    }
+                } else if (!isPointing) arrow(event.keyCode, isFirst) else if (session.hasPointer) click(event, isFirst) else if (isFirst) {
                     // A finger, so that holding it is the other device's own long press.
                     actions?.press(PointerButton.Primary, true)
                     mine[event.keyCode] = { actions?.press(PointerButton.Primary, false) }
                 }
-            KeyEvent.KEYCODE_MENU -> if (isFirst && isPointing) actions?.click(PointerButton.Secondary)
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> session.scroll(0f, -SCROLL)
-            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> session.scroll(0f, SCROLL)
+            KeyEvent.KEYCODE_MENU -> if (isFirst && isPointing) rightClick()
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> if (isFirst) scroll(event.keyCode, Offset(0f, -1f))
+            KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> if (isFirst) scroll(event.keyCode, Offset(0f, 1f))
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE ->
-                if (isFirst) { if (kind == Kind.Tv) (session as LinkSession).action(Action.PLAY_PAUSE) else isPointing = !isPointing }
+                if (isFirst) { if (kind == Kind.Tv) (session as LinkSession).action(Action.PLAY_PAUSE) else use = if (isPointing) ArrowUse.Arrows else ArrowUse.Pointer }
             else -> return false
         }
         return true
@@ -139,8 +207,8 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
             actions?.press(PointerButton.Primary, true)
         }
         aim()
-        // Some remotes let go at once, before the pointer would have moved.
-        if (direction != Offset.Zero) actions?.glide(direction / direction.getDistance() * (STEP * density))
+        // One press is one small step, the same each time. Only a key that is held glides.
+        if (direction != Offset.Zero) actions?.step(direction / direction.getDistance() * (STEP * speed().factor))
         mine[key] = {
             arrows -= key
             aim()
@@ -150,6 +218,14 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
     private fun aim() {
         fun way(minus: Int, plus: Int) = (if (plus in arrows) 1f else 0f) - (if (minus in arrows) 1f else 0f)
         direction = Offset(way(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT), way(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN))
+    }
+
+    /** Which way the arrow scrolls. Down shows what is below, as a wheel does. */
+    private fun way(key: Int) = when (key) {
+        KeyEvent.KEYCODE_DPAD_UP -> Offset(0f, 1f)
+        KeyEvent.KEYCODE_DPAD_DOWN -> Offset(0f, -1f)
+        KeyEvent.KEYCODE_DPAD_LEFT -> Offset(1f, 0f)
+        else -> Offset(-1f, 0f)
     }
 
     private fun click(event: KeyEvent, isFirst: Boolean) {
@@ -208,17 +284,24 @@ class Remote(private val session: Session, private val onBack: () -> Unit) {
         return !isKeyboard || ("remote" in device.name.lowercase() && event.deviceId !in typed)
     }
 
-    private companion object {
+    internal companion object {
         /** In dp for each second. */
-        const val SLOWEST = 110f
+        const val SLOWEST = 70f
         const val FASTEST = 950f
 
-        /** In dp, for each press. */
-        const val STEP = 6f
+        /** For each press, in points of the other device's own screen. */
+        const val STEP = 3f
         const val LONG_MS = 500L
 
-        /** In points, for each press. */
-        const val SCROLL = 200f
+        /** In points, for each press. A wheel's step is 100. */
+        const val SCROLL_STEP = 50f
+        val ZOOMS = listOf(1f, 1.5f, 2f, 3f)
+
+        /** How fast the pointer goes after the arrow was held for so many seconds: not at all, then slowly, then ever faster. */
+        fun glideSpeed(held: Float) = if (held < 0.2f) 0f else SLOWEST + (FASTEST - SLOWEST) * ((held - 0.6f) / 1.2f).coerceIn(0f, 1f).let { it * it }
+
+        /** The same for scrolling, in points for each second. */
+        fun scrollSpeed(held: Float) = if (held < 0.25f) 0f else 500f + 1500f * ((held - 0.8f) / 1.5f).coerceIn(0f, 1f)
 
         /** What only a remote has, and nothing else here should get. */
         val SWITCHES = setOf(KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD, KeyEvent.KEYCODE_MEDIA_REWIND, KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_CHANNEL_DOWN)

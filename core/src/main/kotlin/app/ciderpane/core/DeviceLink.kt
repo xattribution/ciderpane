@@ -23,6 +23,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -171,14 +172,22 @@ class DeviceLink(
         ask()
     }
 
+    private val isPaused = MutableStateFlow(false)
+
     /** Asks for the picture again, for when what was asked for has changed. */
-    fun ask() {
+    fun ask() = synchronized(isPaused) {
+        isPaused.value = false
+        open()
+    }
+
+    private fun open() {
         connected?.let { it.send(request(it.address.reach).copy(display = _display.value)) }
     }
 
-    /** Nothing is shown for now: the other device stops sending until [ask]. */
-    fun pause() {
-        connected?.send(Message.Close)
+    /** Nothing is shown for now: the other device stops sending until [ask]. A connection that is lost meanwhile stays so until then. */
+    fun pause() = synchronized(isPaused) {
+        isPaused.value = true
+        connected?.send(Message.Close) ?: Unit
     }
 
     /** A whole picture, for a screen that is empty. */
@@ -222,6 +231,8 @@ class DeviceLink(
             }
             _state.value = LinkState.Reconnecting(null)
             delay(pause)
+            // Nobody is looking. Coming back for a picture now would keep both devices busy for nothing.
+            isPaused.first { !it }
         }
     }
 
@@ -254,7 +265,7 @@ class DeviceLink(
             connected = viewer
             viewer.files.receiver = { files -> receiver(Incoming(files) { viewer.files.stopReceiving(files.id) }) }
             _blocked.value = null
-            ask()
+            synchronized(isPaused) { if (!isPaused.value) open() }
             viewer.receiveEach(::receive)
         } catch (failure: CancellationException) {
             throw failure

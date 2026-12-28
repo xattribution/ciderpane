@@ -60,6 +60,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.ciderpane.android.share.Setup
 import app.ciderpane.android.share.Sharing
 import app.ciderpane.android.share.SharingService
+import app.ciderpane.android.share.SoundActivity
 import app.ciderpane.core.Icon
 import app.ciderpane.link.Host
 import kotlinx.coroutines.awaitCancellation
@@ -141,6 +142,7 @@ fun ShareScreen(model: PhoneModel, onBack: () -> Unit) {
             }
             if (progress.done && state != Sharing.State.Off) {
                 Viewers(sharing, host) { isAdding = true }
+                if (here.isTv) SoundRow(sharing)
                 ThisPin(model)
             }
         },
@@ -151,6 +153,22 @@ fun ShareScreen(model: PhoneModel, onBack: () -> Unit) {
         },
     )
     host?.let { RequestSheet(it, here.noun) }
+}
+
+/** Android asks before it lets a TV's sound be sent. */
+@Composable
+private fun SoundRow(sharing: Sharing) {
+    val context = LocalContext.current
+    val isOn by sharing.sound.isOn.collectAsState()
+    Section {
+        Row(
+            Modifier.rowToggle(isOn, true) { if (it) context.startActivity(Intent(context, SoundActivity::class.java)) else sharing.turnSoundOff() }.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Send this TV’s sound", Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            Switch(isOn, null)
+        }
+    }
 }
 
 /** The whole row turns it on or off. */

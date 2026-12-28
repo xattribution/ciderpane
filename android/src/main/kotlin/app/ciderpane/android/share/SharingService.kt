@@ -95,7 +95,13 @@ class SharingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val notification = notification(app.sharing.host.value?.viewer?.value?.name, app.sharing.state.value, setup.value)
-        if (Build.VERSION.SDK_INT >= 34) startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(ID, notification)
+        // Android counts a service as one that records only once the person has said yes.
+        val sound = intent?.takeIf { it.action == SOUND }?.let { if (Build.VERSION.SDK_INT >= 33) it.getParcelableExtra(SOUND, Intent::class.java) else @Suppress("DEPRECATION") it.getParcelableExtra(SOUND) }
+        if (Build.VERSION.SDK_INT >= 34) {
+            val records = if (sound != null || app.sharing.sound.isReady) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
+            startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or records)
+        } else startForeground(ID, notification)
+        if (sound != null) app.sharing.soundAllowed(sound)
         when (intent?.action) {
             DISCONNECT -> app.sharing.host.value?.disconnect()
             REMOVE -> intent.data?.schemeSpecificPart?.let { key ->
@@ -194,11 +200,17 @@ class SharingService : Service() {
         private const val ADDED_CHANNEL = "added"
         private const val ADDED_ID = 2
         private const val SET_UP = "set up"
+        private const val SOUND = "sound"
         private const val CODE = "code"
 
         fun start(context: Context) {
             // From the background, Android allows this to an app that may use the battery freely, which setting up makes it.
             runCatching { context.startForegroundService(Intent(context, SharingService::class.java)) }.onFailure { Log.w("Ciderpane", "sharing can't start now: $it") }
+        }
+
+        /** [data] is what Android gives when the person lets this device's sound be taken. */
+        fun allowSound(context: Context, data: Intent) {
+            context.startForegroundService(Intent(context, SharingService::class.java).setAction(SOUND).putExtra(SOUND, data))
         }
 
         fun stop(context: Context) {

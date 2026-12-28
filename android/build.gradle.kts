@@ -20,8 +20,8 @@ android {
         minSdk = 30
         // 37 would ask for permission to reach Macs on this network.
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.3.1"
+        versionCode = 6
+        versionName = "1.3.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

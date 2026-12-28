@@ -80,10 +80,18 @@ internal class SoundEncoder : AutoCloseable {
     }
 }
 
-/** Everything this PC plays, as Windows mixes it for its speakers. They go on playing. */
+/** Everything this PC plays, from the output where it is heard. The speakers go on playing. */
 internal class PcSound(private val log: (String) -> Unit, private val send: (timeUs: Long, data: ByteArray) -> Unit) : AutoCloseable {
     @Volatile
     private var isClosed = false
+
+    // Only the thread uses these, and it starts below them.
+    private val route = SoundRoute()
+    private val cards = HashMap<String, String>()
+
+    /** Who plays where, by output. Finding out is slow, and it seldom changes. */
+    private val players = HashMap<String, Set<String>>()
+    private var lastPlayers = 0L
 
     private val thread = thread(name = "pc sound", isDaemon = true, priority = Thread.MAX_PRIORITY) { run() }
 
@@ -114,17 +122,62 @@ internal class PcSound(private val log: (String) -> Unit, private val send: (tim
         fun CoUninitialize()
         fun CoCreateInstance(kind: Pointer, outer: Pointer?, where: Int, face: Pointer, made: PointerByReference): Int
         fun CoTaskMemFree(memory: Pointer)
+        fun PropVariantClear(value: Pointer): Int
     }
 
-    /** Until the speakers change or this is closed. */
+    /** Runs [use] with something of Windows, and gives it back. */
+    private inline fun <T> Pointer.use(use: (Pointer) -> T): T = try { use(this) } finally { release() }
+
+    /** Every output that is on, with what it plays now. */
+    private fun outputs(devices: Pointer): List<SoundRoute.Output> {
+        val default = runCatching { devices.make("GetDefaultAudioEndpoint", 4, 0, 0).use(::id) }.getOrNull()
+        val now = System.nanoTime()
+        if (now - lastPlayers > PLAYERS_NS) players.clear().also { lastPlayers = now }
+        return devices.make("EnumAudioEndpoints", 3, 0, 1).use { all ->
+            (0 until count(all, 3)).mapNotNull { at -> runCatching { all.make("Item", 4, at).use { output(it, default) } }.getOrNull() }
+        }
+    }
+
+    private fun output(device: Pointer, default: String?): SoundRoute.Output {
+        val id = id(device)
+        val peak = device.make("Activate", 3, METER, 1, null).use { meter -> Memory(4).also { meter.com(3, it) }.getFloat(0) }
+        return SoundRoute.Output(id, cards.getOrPut(id) { card(device) }, id == default, peak, players.getOrPut(id) { players(device) })
+    }
+
+    private fun players(device: Pointer): Set<String> = device.make("Activate", 3, SESSIONS, 1, null).use { manager ->
+        manager.make("GetSessionEnumerator", 5).use { sessions ->
+            (0 until count(sessions, 3)).mapNotNullTo(HashSet()) { at -> sessions.make("GetSession", 4, at).use(::player) }
+        }
+    }
+
+    private fun count(of: Pointer, method: Int) = IntByReference().also { succeed("GetCount", of.com(method, it)) }.value
+
+    /** The program behind a session, if it plays now. */
+    private fun player(session: Pointer): String? {
+        val state = IntByReference()
+        if (session.com(3, state) < 0 || state.value != 1) return null
+        val process = session.make("QueryInterface", 0, SESSION).use { more -> IntByReference().also { more.com(14, it) }.value }
+        if (process == 0) return null
+        return ProcessHandle.of(process.toLong()).flatMap { it.info().command() }.map { it.substringAfterLast('\\').lowercase() }.orElse(null)
+    }
+
+    private fun card(device: Pointer): String = device.make("OpenPropertyStore", 4, 0).use { store ->
+        val key = Memory(20).apply { write(0, guid("026e516e-b814-414b-83cd-856d6fef4822").getByteArray(0, 16), 0, 16); setInt(16, 2) }
+        val value = Memory(24).apply { clear() }
+        succeed("GetValue", store.com(5, key, value))
+        (if (value.getShort(0).toInt() == TEXT) value.getPointer(8).getWideString(0) else "").also { ole.PropVariantClear(value) }
+    }
+
+    /** Until the sound is somewhere else or this is closed. */
     private fun listen() {
         val made = PointerByReference()
         succeed("CoCreateInstance", ole.CoCreateInstance(guid("bcde0395-e52f-467c-8e3d-c4579291692e"), null, 1, guid("a95664d2-9614-4f35-a746-de8db63617e6"), made))
         val devices = made.value
         try {
-            val speakers = devices.make("GetDefaultAudioEndpoint", 4, 0, 0)
+            fun choice() = route.choose(outputs(devices), System.nanoTime() / 1_000_000)
+            val id = choice() ?: throw IllegalStateException("no speakers")
+            val speakers = device(devices, id)
             try {
-                val id = id(speakers)
                 val client = speakers.make("Activate", 3, guid("1cb9ad4c-dbfa-4c32-b178-c2f568a703b2"), 1, null)
                 try {
                     // 16-bit stereo at 48 kHz: Windows converts, whatever the speakers take.
@@ -133,7 +186,8 @@ internal class PcSound(private val log: (String) -> Unit, private val send: (tim
                     val reader = client.make("GetService", 14, guid("c8adbd64-e71e-48a0-a4de-185c395cd317"))
                     try {
                         succeed("Start", client.com(10))
-                        read(reader) { runCatching { val now = devices.make("GetDefaultAudioEndpoint", 4, 0, 0); try { id(now) } finally { now.release() } }.getOrNull() == id }
+                        log("listening to ${cards[id]}")
+                        read(reader) { runCatching(::choice).getOrNull() == id }
                         client.com(11)
                     } finally {
                         reader.release()
@@ -149,6 +203,11 @@ internal class PcSound(private val log: (String) -> Unit, private val send: (tim
         }
     }
 
+    private fun device(devices: Pointer, id: String) = Memory((id.length + 1) * 2L).run {
+        setWideString(0, id)
+        devices.make("GetDevice", 5, this)
+    }
+
     private fun id(device: Pointer): String = device.make("GetId", 5).let { text -> text.getWideString(0).also { ole.CoTaskMemFree(text) } }
 
     private fun read(reader: Pointer, isStillThere: () -> Boolean) = SoundEncoder().use { encoder ->
@@ -161,7 +220,7 @@ internal class PcSound(private val log: (String) -> Unit, private val send: (tim
         var silent = 0
         while (!isClosed) {
             val now = System.nanoTime()
-            if (now - lastCheck > 1_000_000_000) {
+            if (now - lastCheck > CHECK_NS) {
                 lastCheck = now
                 if (!isStillThere()) return@use
             }
@@ -205,5 +264,13 @@ internal class PcSound(private val log: (String) -> Unit, private val send: (tim
         const val GOOD_QUALITY = 0x08000000
         const val SILENT = 2
         const val QUIET_PACKETS = 25
+        const val CHECK_NS = 250_000_000L
+        const val PLAYERS_NS = 2_000_000_000L
+
+        /** A property that is text. */
+        const val TEXT = 31
+        val METER = guid("c02216f6-8c67-4b5b-9d00-d008e73e0064")
+        val SESSIONS = guid("77aa99a0-1bd6-484f-8bc7-2c654c9a9b6f")
+        val SESSION = guid("bfb7ff88-7239-4fc9-8fa2-07c950be9c6d")
     }
 }

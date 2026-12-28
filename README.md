@@ -46,11 +46,11 @@ The window changes shape when a foldable is opened or closed. Protected video an
 
 ### An Android or Google TV
 
-The same app, made for the remote. The arrows move a pointer or work as arrow keys, OK clicks, and Back opens a bar with everything else.
+The same app, made for the remote. A press of an arrow moves the pointer a few pixels, and holding it goes faster. OK clicks, holding OK right-clicks, and OK with an arrow drags. Back opens a bar with the rest: right-click, hold, scroll, arrow keys, the pointer's speed and zoom. Back again hides it completely.
 
 **To share the TV's own screen, once:** choose "Share this TV" and follow the steps there. They turn on Network debugging, and the TV asks whether Ciderpane may use it. A phone then shows a remote below the TV's picture. Leave Network debugging on only in a network you trust: other devices there can ask for it too, and the TV asks you each time a new one does.
 
-NVIDIA's Shield sends its sound through processing of its own that Android 11 doesn't let anyone record, so its picture comes without sound. The TV keeps playing it.
+**For the TV's sound,** turn on "Send this TV’s sound" there and say yes to both of Android's questions. Ciderpane then keeps that permission, so that it isn't asked for after every restart. Turning the switch off gives it back. Apps that don't allow recording stay silent, and the TV keeps playing its sound.
 
 ## Download
 
