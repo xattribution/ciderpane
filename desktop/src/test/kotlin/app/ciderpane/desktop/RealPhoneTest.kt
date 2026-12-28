@@ -495,8 +495,8 @@ class RealPhoneTest {
             val (width, height) = session.surface.size!!
             assertTrue(width > height, "$width × $height")
             fun page() = shell("uiautomator dump /sdcard/u.xml >/dev/null; cat /sdcard/u.xml")
-            // Past the devices, and what each can be asked, to the last row.
-            repeat(4) { session.action(Message.Action.DOWN); Thread.sleep(250) }
+            // Past the devices, or the ways to add the first one, to the last row. Any more change nothing.
+            repeat(8) { session.action(Message.Action.DOWN); Thread.sleep(250) }
             shoot("tv")
             session.action(Message.Action.SELECT)
             until("opening what the arrows chose") { "Can see and control it" in page() }

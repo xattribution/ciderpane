@@ -22,6 +22,7 @@ dependencies {
     implementation(libs.jna.platform)
     implementation(libs.ffmpeg)
     implementation(libs.javacpp)
+    runtimeOnly(variantOf(libs.conscrypt.openjdk) { classifier(windows) })
     runtimeOnly(variantOf(libs.ffmpeg) { classifier(windows) })
     runtimeOnly(variantOf(libs.javacpp) { classifier(windows) })
     testImplementation(project(":ard-session", "testSupport"))
@@ -37,7 +38,7 @@ compose.desktop {
         jvmArgs("-XX:+UseZGC", "-XX:+ZGenerational", "-Xms32m", "-Xmx1g", "-XX:SoftMaxHeapSize=128m")
         nativeDistributions {
             packageName = "Ciderpane"
-            packageVersion = "1.3.2"
+            packageVersion = "1.4.0"
             description = "Ciderpane"
             modules("java.naming", "jdk.unsupported", "jdk.crypto.ec", "jdk.net")
             appResourcesRootDir = rootProject.layout.projectDirectory.dir("licenses")
@@ -52,6 +53,7 @@ compose.desktop {
 
 tasks.test {
     maxParallelForks = 2
+    systemProperty("org.conscrypt.native.workdir", layout.buildDirectory.dir("native").get().asFile.path)
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
     testLogging {
         showStandardStreams = true

@@ -203,6 +203,8 @@ class HighPerformanceSession(
          * before. Anything weaker is refused before the password is sent.
          */
         val requiresProof: Boolean = false,
+        /** Refuse a Mac whose session would go over the network in clear, also the first time. */
+        val requiresEncryption: Boolean = false,
         val timing: Timing = Timing(),
     )
 
@@ -360,7 +362,7 @@ class HighPerformanceSession(
                 ARDConnection.Configuration(
                     requestsSessionSelect = true,
                     requiresSRP = options.requiresProof,
-                    requiresEncryption = options.requiresProof,
+                    requiresEncryption = options.requiresProof || options.requiresEncryption,
                 ),
             )
             this.connection = connection
@@ -441,7 +443,8 @@ class HighPerformanceSession(
     private fun lost(reason: EndReason) = State.Ended(reason, canRetry = true, connectionLost = mediaWatchEpoch != null)
 
     private fun ended(error: ARDException): State.Ended = when (error) {
-        is ARDException.Unsupported, is ARDException.NotEncrypted ->
+        is ARDException.NotEncrypted -> State.Ended(if (options.requiresProof) EndReason.LostProof else EndReason.NotEncrypted, canRetry = false)
+        is ARDException.Unsupported ->
             State.Ended(if (options.requiresProof) EndReason.LostProof else EndReason.UnsupportedServer(error.message.orEmpty()), canRetry = false)
         ARDException.AuthenticationFailed -> State.Ended(EndReason.BadCredentials, canRetry = false, credentialsRejected = true)
         ARDException.CredentialTooLong -> State.Ended(EndReason.CredentialsTooLong, canRetry = false, credentialsRejected = true)

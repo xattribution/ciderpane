@@ -1,0 +1,25 @@
+Conscrypt
+Copyright 2016 The Android Open Source Project
+https://github.com/google/conscrypt, Apache License 2.0
+
+Both apps use it, 2.10.0, unchanged, to encrypt the connections between devices. It contains BoringSSL
+(Copyright The OpenSSL Project Authors, Google Inc. and others, https://boringssl.googlesource.com/boringssl, Apache License 2.0).
+
+What follows is its own notice.
+
+-----------------------------------------------------------------------
+This product contains a modified portion of `Netty`, a configurable network
+stack in Java, which can be obtained at:
+
+  * LICENSE:
+    * licenses/LICENSE.netty.txt (Apache License 2.0)
+  * HOMEPAGE:
+    * http://netty.io/
+
+This product contains a modified portion of `Apache Harmony`, modular Java runtime,
+which can be obtained at:
+
+  * LICENSE:
+    * licenses/LICENSE.harmony.txt (Apache License 2.0)
+  * HOMEPAGE:
+    * https://harmony.apache.org/

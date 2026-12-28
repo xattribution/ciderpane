@@ -11,6 +11,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 class Viewer private constructor(private val connection: Connection, private val own: String, val address: Address, val host: Message.Hello) : Closeable {
     /** Who the other device is. */
     val hostKey: String get() = connection.peer
+    val protection: String get() = connection.protection
 
     val files = FileMover(connection)
 

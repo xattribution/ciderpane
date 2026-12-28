@@ -76,6 +76,7 @@ class HighPerformanceSessionTest {
         macOptions: ScriptedMac.Options = ScriptedMac.Options(),
         sendsMedia: Boolean = true,
         acknowledges: Boolean = true,
+        requiresEncryption: Boolean = false,
     ) {
         val media = ScriptedMediaPath().also { it.sendsMedia = sendsMedia }
         val transport = ScriptedMacTransport(
@@ -85,7 +86,7 @@ class HighPerformanceSessionTest {
         val notes = CopyOnWriteArrayList<String>()
         val session: HighPerformanceSession = HighPerformanceSession(
             Endpoint("scripted-mac", 5900u), "tester", "s3cret",
-            HighPerformanceSession.Options(pointWidth = 320, pointHeight = 200, scale = 1, timing = timing),
+            HighPerformanceSession.Options(pointWidth = 320, pointHeight = 200, scale = 1, timing = timing, requiresEncryption = requiresEncryption),
             connector = {
                 val stream = transport.openStream()
                 transport.latest.onMediaStreamStarted = { keys -> media.start(keys) }
@@ -587,6 +588,16 @@ class HighPerformanceSessionTest {
         val plain = Harness(macOptions = ScriptedMac.Options(answersInPlainForm = true)).start().ended()
         assertIs<EndReason.UnsupportedServer>(plain.reason)
         assertFalse(plain.canRetry)
+    }
+
+    @Test fun aSessionInClearIsRefusedBeforeThePasswordIsUsed() {
+        val harness = Harness(macOptions = ScriptedMac.Options(securityTypes = listOf(2)), requiresEncryption = true).start()
+        val ended = harness.ended()
+        assertEquals(EndReason.NotEncrypted, ended.reason)
+        assertFalse(ended.canRetry)
+        assertTrue(harness.mac.record { it.vncPasswordLogins.isEmpty() && it.logins.isEmpty() })
+        // One that encrypts is let through.
+        Harness(requiresEncryption = true).start().streaming()
     }
 
     @Test fun heavyLossIsNamedWithItsShare() {

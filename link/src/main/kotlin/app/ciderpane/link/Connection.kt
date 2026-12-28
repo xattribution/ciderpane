@@ -8,6 +8,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.Principal
 import java.security.PrivateKey
+import java.security.Provider
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.atomic.AtomicBoolean
@@ -19,6 +20,7 @@ import javax.net.ssl.X509ExtendedKeyManager
 import javax.net.ssl.X509ExtendedTrustManager
 import kotlin.concurrent.thread
 import kotlin.concurrent.withLock
+import org.conscrypt.Conscrypt
 
 /** The device at this address isn't the one that was paired. */
 class WrongDevice : IOException("another device answered")
@@ -27,6 +29,12 @@ class WrongDevice : IOException("another device answered")
 class Connection private constructor(private val plain: Socket, private val secure: SSLSocket, /** Where the other end is. */ val address: Address) : Closeable {
     /** Who is at the other end. */
     val peer: String = secure.session.peerCertificates.first().publicKey.id
+
+    /** How the two agreed on this connection's keys, which are new each time, or null when the system doesn't tell. */
+    val keyExchange: String? = if (Conscrypt.isConscrypt(secure)) Conscrypt.getGroupName(secure) else null
+
+    /** What to write in the log about it. */
+    val protection: String get() = "${secure.session.protocol}, ${keyExchange ?: "the system's key exchange"}, ${secure.session.cipherSuite}"
     private val input = DataInputStream(secure.inputStream.buffered(64 shl 10))
     private val isClosed = AtomicBoolean()
 
@@ -217,31 +225,39 @@ class Connection private constructor(private val plain: Socket, private val secu
         /** Small, so that pictures wait here, where old ones can be left out, and not inside the system. */
         private const val SEND_BUFFER = 128 shl 10
 
+        /**
+         * What encrypts. Its key exchange, X25519MLKEM768, needs both X25519 and ML-KEM to be broken before anyone can read
+         * what was recorded, so a later quantum computer is not enough. With a device that doesn't know it yet, it is X25519
+         * alone. TLS makes sure that nobody in between can bring that about.
+         */
+        private val tls: Provider? by lazy { runCatching { Conscrypt.newProvider() }.getOrNull() }
+
         /** Connects to [address]. With an [expected] device, any other is refused before a word is said. */
-        fun open(address: Address, identity: Identity, expected: String?, plain: Socket = Socket()): Connection {
+        fun open(address: Address, identity: Identity, expected: String?, plain: Socket = Socket(), tls: Provider? = this.tls): Connection {
             try {
                 plain.connect(InetSocketAddress(address.host, address.port), CONNECT_MS)
-                return secure(plain, identity, isClient = true, address, expected)
+                return secure(plain, identity, isClient = true, address, expected, tls)
             } catch (failure: Throwable) {
                 plain.close()
                 throw failure
             }
         }
 
-        fun accept(plain: Socket, identity: Identity): Connection = try {
-            secure(plain, identity, isClient = false, Address(plain.inetAddress.hostAddress ?: "", plain.port), null)
+        fun accept(plain: Socket, identity: Identity, tls: Provider? = this.tls): Connection = try {
+            secure(plain, identity, isClient = false, Address(plain.inetAddress.hostAddress ?: "", plain.port), null, tls)
         } catch (failure: Throwable) {
             plain.close()
             throw failure
         }
 
-        private fun secure(plain: Socket, identity: Identity, isClient: Boolean, address: Address, expected: String?): Connection {
+        private fun secure(plain: Socket, identity: Identity, isClient: Boolean, address: Address, expected: String?, tls: Provider?): Connection {
             plain.tcpNoDelay = true
             plain.keepAlive = true
             plain.sendBufferSize = SEND_BUFFER
             plain.soTimeout = HANDSHAKE_MS
             val trust = OnlyThe(expected)
-            val context = SSLContext.getInstance("TLSv1.3").apply { init(arrayOf(Shows(identity)), arrayOf(trust), null) }
+            // One for each connection, so that nothing is ever taken over from an earlier one.
+            val context = (if (tls != null) SSLContext.getInstance("TLSv1.3", tls) else SSLContext.getInstance("TLSv1.3")).apply { init(arrayOf(Shows(identity)), arrayOf(trust), null) }
             val secure = context.socketFactory.createSocket(plain, address.host, address.port, true) as SSLSocket
             secure.useClientMode = isClient
             secure.enabledProtocols = arrayOf("TLSv1.3")

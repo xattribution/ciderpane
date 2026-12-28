@@ -247,7 +247,7 @@ class DeviceLink(
             return End("This ${device.kind.noun} doesn't know this device anymore. Add it again to pair them.", canRetry = false)
         }
         try {
-            log("found it at its ${viewer.address.reach} address")
+            log("found it at its ${viewer.address.reach} address, ${viewer.protection}")
             onHello(viewer.host)
             if (_state.value !is LinkState.Reconnecting) _state.value = LinkState.StartingPicture
             decoder.restart()

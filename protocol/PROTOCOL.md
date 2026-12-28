@@ -8,6 +8,8 @@ The device that shares its screen is the **host**. The one that looks at it is t
 
 - One TCP connection, port **47665** unless another is given. The host listens.
 - TLS 1.3 only, with a certificate from **both** sides.
+- Both sides offer the key exchange **X25519MLKEM768** first, and X25519 for devices that don't have it yet. With it, what someone records today stays closed to a later quantum computer. Ciderpane has it since 1.4 (from Conscrypt), and Apple's Network framework since iOS, iPadOS, macOS and visionOS 26.
+- Every connection makes new keys. Never resume a session, and never send early data.
 - Turn Nagle's algorithm off, and keep send buffers small (Ciderpane uses 128 KiB), so that old pictures can be left out instead of waiting inside the system.
 
 After TLS, each side sends messages:
@@ -20,7 +22,7 @@ All numbers are little endian. `f32` is an IEEE 754 float and must be finite. A 
 
 ## Who is who
 
-Every device makes one P-256 key and a self-signed certificate for it, once. **A device is its key.** Its id is the SHA-256 of the certificate's SubjectPublicKeyInfo (DER), as 64 lowercase hex digits. Names, dates and addresses prove nothing.
+Every device makes one P-256 key and a self-signed certificate for it, once, by itself. The key never leaves it. **A device is its key.** Its id is the SHA-256 of the certificate's SubjectPublicKeyInfo (DER), as 64 lowercase hex digits. Names, dates and addresses prove nothing.
 
 - A viewer connects only to the id it saved at pairing, whatever address it uses. Another id ends the attempt before anything is sent.
 - A host lets an unknown id do nothing but ask to pair.

@@ -29,6 +29,9 @@ sealed class EndReason(val log: String) {
     /** The Mac turned the connection down before the login, in [words] of its own. */
     data class RefusedByMac(val words: String) : EndReason("the Mac refused the connection: $words")
 
+    /** Everything after the login, typing included, would go over the network in clear. */
+    data object NotEncrypted : EndReason("the session would not be encrypted")
+
     /** This Mac proved who it was before, and did not now. Nothing secret was sent. */
     data object LostProof : EndReason("the Mac did not prove who it is, as it did before")
 

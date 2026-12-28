@@ -376,7 +376,7 @@ class Host(
             try {
                 screen = stage.open(request, this)
                 _viewer.value = guests.guests.value.find { it.key == connection.peer } ?: Guest(connection.peer, name)
-                log("showing this screen to $name")
+                log("showing this screen to $name, ${connection.protection}")
             } catch (failure: Exception) {
                 log("couldn't show this screen: $failure")
                 stopShowing()

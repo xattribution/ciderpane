@@ -227,6 +227,7 @@ class MacLink(
                 scale = size.scale,
                 viewerName = viewerName,
                 requiresProof = mac.hasProvedItself,
+                requiresEncryption = true,
             ),
             connector = { _ -> find(addresses) },
             diagnostics = log,

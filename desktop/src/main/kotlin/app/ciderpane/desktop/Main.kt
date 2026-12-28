@@ -52,10 +52,21 @@ fun main(args: Array<String>) {
     val isQuiet = StartsWithWindows.QUIETLY in args
     val calls = Calls()
     if (!OnlyOne.claim(isQuiet, { calls.show.trySend(Unit) }, { calls.quit.trySend(Unit) })) return
-    val model = AppModel(File(System.getenv("APPDATA") ?: System.getProperty("user.home"), APP_NAME), WindowsSecrets)
+    val folder = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), APP_NAME)
+    placeEncryption(File(folder, "native"))
+    val model = AppModel(folder, WindowsSecrets)
     // Sharing was turned off since: there is nothing to do without a window.
     if (isQuiet && !model.settings.sharesPc) return
     runApp(model, calls = calls, startsHidden = isQuiet)
+}
+
+/**
+ * Has Conscrypt unpack its library into [folder]. Windows doesn't let go of it while the app runs, so what the last run
+ * left there goes now. By itself Conscrypt leaves another 2 MB among the temporary files each time.
+ */
+internal fun placeEncryption(folder: File) {
+    folder.listFiles { file -> file.name.startsWith("conscrypt") && file.extension == "dll" }?.forEach { it.delete() }
+    System.setProperty("org.conscrypt.native.workdir", folder.path)
 }
 
 /** What others want from this app: another start of it, and its installer. */

@@ -20,8 +20,10 @@ android {
         minSdk = 30
         // 37 would ask for permission to reach Macs on this network.
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.3.2"
+        versionCode = 7
+        versionName = "1.4.0"
+        // No phone or TV with this Android has a 32-bit Intel processor.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
@@ -70,6 +72,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.concentus)
+    implementation(libs.conscrypt.android)
     testImplementation(libs.junit)
     androidTestImplementation(project(":ard-session", "testSupport"))
     androidTestImplementation(libs.androidx.test.ext.junit)

@@ -14,6 +14,7 @@ fun EndReason.message(): String = when (this) {
     EndReason.CredentialsTooLong -> "The user name and password must each be shorter than 64 bytes."
     is EndReason.RefusedByMac -> "The Mac refused the connection: $words"
     EndReason.LostProof -> "This Mac proved its identity before, but not this time, so your password was not sent."
+    EndReason.NotEncrypted -> "This Mac would not encrypt the session, so Ciderpane didn't open it."
     EndReason.NotProved -> "This computer couldn't prove that it is your Mac."
     is EndReason.SomeoneElseAtTheMac -> "$consoleUser is using this Mac, and it offers no separate session."
     EndReason.OwnSessionDeclined -> "The Mac declined a separate session for this account."

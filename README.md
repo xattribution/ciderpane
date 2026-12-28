@@ -17,7 +17,7 @@ Through the Screen Sharing that macOS already has. Nothing is installed on the M
 
 **The Mac needs** Apple silicon, macOS 14 or later, and Screen Sharing on in System Settings, General, Sharing.
 
-**Reaching it** works on the same network, or from anywhere over Tailscale. Don't open the ports (TCP 5900, UDP 5900 to 5902) to the internet.
+**Reaching it** works on the same network, or from anywhere over Tailscale. Don't open the ports (TCP 5900, UDP 5900 to 5902) to the internet. A Mac's session is encrypted by Apple's own Screen Sharing, with new keys each time. Ciderpane refuses a Mac that would leave it unencrypted.
 
 **Files** go both ways: drop or paste them onto the Mac's screen, or drag them from there to the strip that appears at the side. Text and pictures are copied and pasted as if it were one computer.
 
@@ -30,7 +30,7 @@ With its sound. Copied text and files go both ways.
 - Scan: one device shows a code, a phone scans it. Both apps have it under "Add a device".
 - PIN: give each device its own PIN once. After that, type the PIN of the one you want to see on the one you are at. Nobody has to go to the other room.
 
-The two then know each other, and everything between them is encrypted. At home they find each other. From elsewhere, add the device's Tailscale address: Ciderpane tries the local one first.
+The two then know each other, and everything between them is encrypted with keys that the two make themselves, new for every connection. No key comes with the app or passes through a server. The key exchange (X25519 with ML-KEM-768) is made to hold against later quantum computers too, once both devices have Ciderpane 1.4. At home they find each other. From elsewhere, add the device's Tailscale address: Ciderpane tries the local one first.
 
 ### A Windows PC
 
@@ -94,6 +94,6 @@ If Windows complains about long paths, set `CIDERPANE_BUILD_DIR` to a short fold
 
 ## License
 
-[Apache 2.0](LICENSE). The protocol work is from Geppetto, which builds on Marionette, remotex and rootshell-vnc: see its [NOTICE](licenses/common/licenses/geppetto/NOTICE). The screen of a phone or TV is captured by [scrcpy](licenses/common/licenses/scrcpy/NOTICE), and pairing codes are drawn and read by [ZXing](licenses/common/licenses/zxing/NOTICE), both Apache 2.0. On devices without an Opus encoder, sound is encoded by [Concentus](licenses/common/licenses/concentus/NOTICE), BSD. The Windows app also carries FFmpeg under the [LGPL](licenses/windows/licenses/ffmpeg/NOTICE).
+[Apache 2.0](LICENSE). The protocol work is from Geppetto, which builds on Marionette, remotex and rootshell-vnc: see its [NOTICE](licenses/common/licenses/geppetto/NOTICE). The screen of a phone or TV is captured by [scrcpy](licenses/common/licenses/scrcpy/NOTICE), and pairing codes are drawn and read by [ZXing](licenses/common/licenses/zxing/NOTICE), both Apache 2.0. On devices without an Opus encoder, sound is encoded by [Concentus](licenses/common/licenses/concentus/NOTICE), BSD. Connections between devices are encrypted by [Conscrypt](licenses/common/licenses/conscrypt/NOTICE), Apache 2.0. The Windows app also carries FFmpeg under the [LGPL](licenses/windows/licenses/ffmpeg/NOTICE).
 
 Ciderpane is not made or endorsed by Apple. Mac and macOS are trademarks of Apple Inc.
